@@ -33,7 +33,10 @@ class TimeSpin(QDoubleSpinBox):
         self.setRange(0.0, maximum)
         self.setKeyboardTracking(False)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumWidth(self.fontMetrics().horizontalAdvance(clock(max(maximum, 3600), True)) + 56)
+        # Öbür girdilerle aynı kutu (tema QSS'i: 36 px, 10 px köşe); yerel ok düğmeleri yok. Değer yanındaki
+        # kaydırıcıyla, ok tuşlarıyla, fare tekeriyle ya da yazarak değişir.
+        self.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        self.setMinimumWidth(self.fontMetrics().horizontalAdvance(clock(max(maximum, 3600), True)) + 40)
 
     def textFromValue(self, value: float) -> str:  # noqa: N802
         return clock(value, tenths=True)

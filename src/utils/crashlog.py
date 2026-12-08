@@ -10,6 +10,7 @@ import traceback
 from pathlib import Path
 
 _log_handle = None
+MAX_CRASH_LOG_BYTES = 1024 * 1024  # açılışta bundan büyükse dosya `crash.log.1` olur ve yenisi başlar
 
 
 def crash_log_path() -> Path:
@@ -24,11 +25,24 @@ def crash_log_path() -> Path:
     return folder / "crash.log"
 
 
+def rotate_crash_log(path: Path, limit: int = MAX_CRASH_LOG_BYTES) -> bool:
+    """`crash.log` sınırsız büyümesin: `limit`ten büyükse `crash.log.1` olur (eskisinin yerine geçer) ve yeni dosya
+    başlar. Hiçbir hata açılışı durdurmaz (dosya kilitliyse olduğu gibi kalır, sonraki açılışta yeniden denenir)."""
+    try:
+        if path.stat().st_size <= limit:
+            return False
+        os.replace(path, path.with_name(path.name + ".1"))
+        return True
+    except Exception:
+        return False
+
+
 def install_crash_log() -> Path:
     global _log_handle
     path = crash_log_path()
     if _log_handle is not None:
         return path
+    rotate_crash_log(path)
     try:
         _log_handle = path.open("a", encoding="utf-8", errors="replace")
         faulthandler.enable(_log_handle, all_threads=True)

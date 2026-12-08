@@ -115,7 +115,7 @@ def main():
     # Güncellemeden sonraki ilk açılışlar "deneme"dir: yeni sürüm iki kez açılışta ölürse eskisi geri gelir. Tek kopya
     # kilidi alındıktan SONRA çalışır: kilide takılıp çıkan ikinci başlatmalar (çift tık) "açılış" sayılıp ÇALIŞAN
     # sağlam yeni sürümü geri aldırmasın.
-    if frozen and self_update.startup_guard(sys.executable, VERSION) == self_update.Guard.ROLLED_BACK:
+    if frozen and self_update.startup_guard(sys.executable, VERSION, self_update.keep_dir()) == self_update.Guard.ROLLED_BACK:
         log_info("Yeni sürüm açılışta çalışmadı: önceki sürüm geri getirildi ve yeniden başlatılıyor")
         lock.unlock()  # eski sürüm kilidi alabilsin
         try:
@@ -154,13 +154,15 @@ def main():
     updater = UpdateChecker(config)
     installer = UpdateInstaller()
     if frozen:
-        # Yeni sürüm kendini kanıtlayınca (60 sn çalıştı ya da temiz çıktı) güncellemenin bıraktığı `.old` silinir.
-        # Kendini güncelleyip çıkan süreç bunu YAPMAZ: yan dosyalar yeni sürümün denemesine aittir.
+        # Yeni sürüm kendini kanıtlayınca (60 sn çalıştı ya da temiz çıktı) güncellemenin sakladığı önceki sürüm ve yan
+        # dosyalar silinir. Kendini güncelleyip çıkan süreç bunu YAPMAZ: yan dosyalar yeni sürümün denemesine aittir.
+        # O an başka bir programın tuttuğu dosya (ör. antivirüs taraması) dakikada bir, en çok 30 kez yeniden denenir.
         exe_path = sys.executable
 
-        def _confirm_healthy():
+        def _confirm_healthy(tries_left: int = 30):
             if not installer.relaunching:
-                self_update.confirm_healthy(exe_path)
+                if not self_update.confirm_healthy(exe_path, self_update.keep_dir()) and tries_left > 1:
+                    QTimer.singleShot(60_000, lambda: _confirm_healthy(tries_left - 1))
 
         QTimer.singleShot(self_update.HEALTHY_AFTER_SECONDS * 1000, _confirm_healthy)
         app.aboutToQuit.connect(lambda: _confirm_healthy() if time.monotonic() - started_at >= 10 else None)

@@ -1,5 +1,9 @@
 """Güncelleme penceresi: sürüm, boyut, sürüm notları -> indirme -> kurulum; hata pencerede satır içi gösterilir.
 
+Ortak şablon (dört uygulamada aynı): başlık "{Uygulama} Sürüm {v} Mevcut", sürüm satırı, boyut, "Sürüm Notları" başlığı
+ve notlar; düğmeler sağa yaslı, birincil düğme (Şimdi Güncelle / Tekrar Dene) EN SAĞDA, İptal / Daha Sonra / Kapat
+hemen solunda.
+
 Durumlar: IDLE (Daha Sonra / Şimdi Güncelle) -> DOWNLOADING (ilerleme + hız + İptal) -> INSTALLING (Kuruluyor…) ya da
 WAITING (sıkıştırma sürüyor, bitince kurulacak); hata olursa ERROR (kırmızı satır + Tekrar dene), pencere AÇIK kalır.
 İndirme sürerken Esc/X = indirmeyi iptal et ve kapat; kurulum başladıktan sonra pencere kapatılamaz.
@@ -56,14 +60,15 @@ class UpdateDialog(ChromeDialog):
         self.state = self.IDLE
         self.setWindowTitle(t("update_dialog_title", self.lang))
         self.setMinimumWidth(520)  # yükseklik yerleşimden gelir: sabit asgari yükseklik hata/notlar uzayınca kırpardı
-        self.resize(560, 460)
+        self.resize(560, 500)
         self.setModal(True)
 
         layout = QVBoxLayout(self.body_host)
         layout.setSpacing(12)
         layout.setContentsMargins(20, 20, 20, 20)
 
-        self.title = QLabel(t("update_available_title", self.lang).format(get_app_name(self.lang), f"v{version}"))
+        self.title = QLabel(t("update_available_title", self.lang).format(
+            app=get_app_name(self.lang), version=str(version).lstrip("vV")))
         self.title.setObjectName("dialog_header")
         self.title.setWordWrap(True)
         layout.addWidget(self.title)
@@ -83,6 +88,10 @@ class UpdateDialog(ChromeDialog):
             self.size_line.setText(t("update_size_line", self.lang).format(size=format_bytes(size)))
         self.size_line.setVisible(size > 0)
         layout.addWidget(self.size_line)
+
+        self.notes_label = QLabel(t("update_notes", self.lang))
+        self.notes_label.setObjectName("section_header")
+        layout.addWidget(self.notes_label)
 
         self.notes = QTextEdit()
         self.notes.setReadOnly(True)
@@ -120,12 +129,13 @@ class UpdateDialog(ChromeDialog):
         self.error_box.setVisible(False)
         layout.addWidget(self.error_box)
 
+        # Düğme sırası sabit: boşluk · İptal / Daha Sonra / Kapat · birincil (en sağda). İptal eskiden en soldaydı.
         buttons = QHBoxLayout()
+        buttons.addStretch()
         self.cancel_btn = QPushButton(t("cancel", self.lang))
         self.cancel_btn.setAutoDefault(False)
         self.cancel_btn.clicked.connect(self.reject)
         buttons.addWidget(self.cancel_btn)
-        buttons.addStretch()
         self.later_btn = QPushButton(t("update_later", self.lang))
         self.later_btn.setAutoDefault(False)
         self.later_btn.clicked.connect(self.reject)

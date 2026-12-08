@@ -21,7 +21,7 @@ from .config import Config
 from .logger import log_error, log_info
 from .locales import get_active_language, t
 from .remote_notice import parse_notice
-from .update_installer import validate_download_url
+from .update_installer import is_local_dev_host, validate_download_url
 
 
 _TRUE_TEXT = ("true", "1", "yes", "evet", "on")
@@ -192,8 +192,8 @@ class UpdateChecker(QObject):
         params = {"appName": self.APP_NAME, "currentVersion": self.current_version}
         url = f"{self.UPDATE_CHECK_URL}?{urllib.parse.urlencode(params)}"
         parsed = urllib.parse.urlparse(url)
-        is_local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
-        ssl_context = ssl._create_unverified_context() if is_local else None
+        # Sertifika denetimi yalnızca geliştirmede (paketlenmemiş çalışmada) ve yalnızca localhost için atlanır.
+        ssl_context = ssl._create_unverified_context() if is_local_dev_host(parsed.hostname) else None
         self._worker = _UpdateCheckWorker(url, ssl_context, self)
         self._worker.result_ready.connect(self._on_worker_result)
         self._worker.network_error.connect(self._on_worker_network_error)
@@ -268,10 +268,11 @@ class UpdateChecker(QObject):
         )
 
     def _skipped_version(self) -> Optional[str]:
-        """Geri alınmış (açılışta ölen) sürüm; yalnızca paketlenmiş uygulamada, exe'nin yanındaki `.skip` dosyasından."""
+        """Geri alınmış (açılışta ölen) sürüm; yalnızca paketlenmiş uygulamada: saklama klasöründeki `skip` ya da exe'nin
+        yanındaki `.skip` dosyasından."""
         if not getattr(sys, "frozen", False):
             return None
-        return self_update.skipped_version(sys.executable)
+        return self_update.skipped_version(sys.executable, self_update.keep_dir())
 
     def _on_worker_network_error(self, reason: str):
         """İnternet yok / zaman aşımı / sunucu hatası: denetim yapılamadı. Eskiden `check_complete(False)` yayılıp

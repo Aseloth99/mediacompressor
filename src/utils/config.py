@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from copy import deepcopy
 from typing import Any
 
 from ..core.app_info import APP_ID, BITRATE_AUTO, normalize_bitrate
 from .helpers import get_application_path, resolve_user_config
-from .logger import log_error
+from .logger import log_error, log_info
 
 FILE_TYPE_ALL = "all"
 FILE_TYPE_IMAGES = "images"
@@ -87,21 +88,50 @@ class Config:
         self.data = deepcopy(DEFAULTS)
         return self.data
 
+    @property
+    def backup_path(self) -> str:
+        """Son geçerli ayarların yedeği: her başarılı kayıttan önce eski (geçerli) dosya buraya kopyalanır."""
+        return self.path + ".bak"
+
+    @staticmethod
+    def _parse(path: str) -> dict[str, Any]:
+        with open(path, "r", encoding="utf-8-sig") as f:  # Not Defteri BOM'u tolere edilir
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            raise ValueError("config.json bir JSON nesnesi değil")
+        return loaded
+
+    def _adopt(self, loaded: dict[str, Any]) -> None:
+        self.data = {**deepcopy(DEFAULTS), **loaded}
+        self.data["file_type"] = normalize_file_type(self.data.get("file_type"))
+        # Eski yerelleştirilmiş "otomatik" değeri -> sabit sentinel (geriye uyum).
+        self.data["bitrate"] = normalize_bitrate(self.data.get("bitrate"))
+
+    def _restore_backup(self) -> bool:
+        """Bozuk ayar dosyası yerine `.bak` yedeği: okunabiliyorsa ayarlar ondan gelir ve ana dosya yeniden yazılır."""
+        backup = self.backup_path
+        if not os.path.isfile(backup):
+            return False
+        try:
+            self._adopt(self._parse(backup))
+        except Exception as exc:
+            log_error("Yedek ayar dosyası da okunamadı", exc)
+            self.data = deepcopy(DEFAULTS)
+            return False
+        log_info("Bozuk ayar dosyası yerine .bak yedeğinden geri yüklendi")
+        self.save()
+        return True
+
     def _read(self, path: str) -> None:
         try:
-            with open(path, "r", encoding="utf-8-sig") as f:  # Not Defteri BOM'u tolere edilir
-                loaded = json.load(f)
-            if not isinstance(loaded, dict):
-                raise ValueError("config.json bir JSON nesnesi değil")
-            self.data = {**deepcopy(DEFAULTS), **loaded}
-            self.data["file_type"] = normalize_file_type(self.data.get("file_type"))
-            # Eski yerelleştirilmiş "otomatik" değeri -> sabit sentinel (geriye uyum).
-            self.data["bitrate"] = normalize_bitrate(self.data.get("bitrate"))
+            self._adopt(self._parse(path))
         except (ValueError, UnicodeDecodeError) as exc:  # JSONDecodeError de ValueError'dır
-            log_error("Ayar dosyası bozuk, varsayılanlara dönülüyor", exc)
+            log_error("Ayar dosyası bozuk", exc)
             self.data = deepcopy(DEFAULTS)
             if os.path.abspath(path) == os.path.abspath(self.path):
                 self._quarantine(path)
+                if not self._restore_backup():
+                    log_error("Kullanılabilir yedek yok: varsayılan ayarlara dönülüyor")
         except Exception as exc:
             log_error("Ayar yükleme hatası", exc)
             self.data = deepcopy(DEFAULTS)
@@ -117,9 +147,22 @@ class Config:
         except OSError as exc:
             log_error("Bozuk ayar dosyası yedeklenemedi", exc)
 
+    def _keep_backup(self) -> None:
+        """Üzerine yazılmadan önce eski dosya GEÇERLİYSE `.bak` olur (bozuk bir dosya sağlam yedeğin yerini almaz).
+        Yedek alınamaması kaydı durdurmaz."""
+        try:
+            if not os.path.isfile(self.path):
+                return
+            self._parse(self.path)
+            tmp = self.backup_path + ".tmp"
+            shutil.copyfile(self.path, tmp)
+            os.replace(tmp, self.backup_path)
+        except Exception:
+            pass
+
     def save(self) -> bool:
         """Atomik kayıt: aynı klasörde geçici dosyaya yaz, fsync, ``os.replace``.
-        Yazma sırasında çökme/disk dolu eski ayarları yarım dosyayla ezmez."""
+        Yazma sırasında çökme/disk dolu eski ayarları yarım dosyayla ezmez. Eski geçerli dosya ``.bak`` olarak kalır."""
         tmp_path = None
         try:
             directory = os.path.dirname(self.path)
@@ -132,6 +175,7 @@ class Config:
                 json.dump(self.data, f, indent=4, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())
+            self._keep_backup()
             os.replace(tmp_path, self.path)
             tmp_path = None
             return True

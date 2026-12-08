@@ -1,6 +1,8 @@
 """Güncelleme indirme ve yerinde kurulum.
 
-İndirme: yalnızca https + güvenilen sunucu, SHA-256 doğrulaması, ``%TEMP%\\MediaCompressor_Update.pkg`` olarak atomik yayın.
+İndirme: yalnızca https + güvenilen sunucu (443 dışı port ve kimlik bilgili adres yok; her yönlendirme izlenmeden ÖNCE
+aynı kuralla denetlenir), boyut sınırı ve boyut uyuşması, SHA-256 doğrulaması, ``%TEMP%\\MediaCompressor_Update.pkg``
+olarak atomik yayın. localhost yalnızca geliştirmede (paketlenmemiş çalışmada) güvenilir sayılır.
 Kurulum: betik/taskkill/PowerShell yok — çalışan exe yeniden adlandırılıp yenisi yerine konur, yeni sürüm
 ``--wait-pid`` ile başlatılır (bkz. ``self_update.py``). Kurulum bir iş parçacığında yürür, sonuç sinyalle gelir.
 """
@@ -32,6 +34,7 @@ from .locales import t
 from .logger import log_error, log_info
 
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+MAX_UPDATE_BYTES = self_update.MAX_EXE_BYTES  # bundan büyük paket indirilmez (bildirilen boyut, başlık ve gerçek akış)
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Eski/dev derlemelerde çalışan exe bu adla olabilir (spec çıktısı, pack_dist yeniden adlandırmadan önce).
 LEGACY_EXE_NAME = "MedyaSikistirici.exe"
@@ -39,32 +42,61 @@ LEGACY_EXE_NAME = "MedyaSikistirici.exe"
 PACKAGE_NAME = f"{APP_ID}_Update.pkg"
 
 
-def validate_download_url(url: str) -> tuple[bool, str]:
-    """Sunucunun verdiği indirme adresini denetle: https + güvenilen sunucu.
+def is_local_dev_host(host: Optional[str]) -> bool:
+    """localhost yalnızca geliştirmede (paketlenmemiş çalışmada) güvenilir sayılır; dağıtılan exe'de hiçbir ayrıcalığı yok."""
+    return (host or "").lower() in _LOCAL_HOSTS and not getattr(sys, "frozen", False)
 
-    http yalnızca yerel geliştirme sunucusuna (localhost/127.0.0.1/::1) izinlidir. Sunucu adı
-    UPDATE_ALLOWED_HOSTS içindeki bir alan adı veya alt alan adı olmalıdır; ``https://izinli@kotu``
-    gibi kimlik bilgili adreslerde gerçek sunucu (hostname) denetlenir.
+
+def validate_download_url(url: str) -> tuple[bool, str]:
+    """Sunucunun verdiği indirme adresini (ve her yönlendirme hedefini) denetle: https + güvenilen sunucu.
+
+    * Sunucu adı UPDATE_ALLOWED_HOSTS içindeki bir alan adı veya alt alan adı olmalıdır.
+    * Kimlik bilgili adres (``https://izinli@kotu``, ``https://ad:parola@izinli``) ve 443 dışı port reddedilir.
+    * http ve başka port yalnızca yerel geliştirme sunucusuna (localhost/127.0.0.1/::1), o da yalnızca paketlenmemiş
+      çalışmada izinlidir.
     """
     try:
         parsed = urllib.parse.urlparse(str(url or "").strip())
-        host = (parsed.hostname or "").lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        scheme = (parsed.scheme or "").lower()
+        port = parsed.port
     except ValueError:
         return False, "adres çözümlenemedi"
     if not host:
         return False, "adreste sunucu adı yok"
-    local = host in _LOCAL_HOSTS
-    if parsed.scheme == "http" and local:
-        return True, ""
-    if parsed.scheme != "https":
+    if parsed.username or parsed.password:
+        return False, "adreste kimlik bilgisi olamaz"
+    if is_local_dev_host(host):
+        return (True, "") if scheme in ("http", "https") else (False, "yalnızca http/https adresleri kabul edilir")
+    if scheme != "https":
         return False, "yalnızca https adresleri kabul edilir"
-    if local:
-        return True, ""
+    if port not in (None, 443):
+        return False, "adres beklenmeyen bir port kullanıyor"
     for allowed in UPDATE_ALLOWED_HOSTS:
         allowed = allowed.lower()
         if host == allowed or host.endswith("." + allowed):
             return True, ""
     return False, f"güvenilmeyen güncelleme sunucusu: {host}"
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Yönlendirmeyi izlemeden ÖNCE hedef adresi doğrular: güvenilmeyen sunucuya hiç bağlanılmaz."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, reason = validate_download_url(newurl)
+        if not ok:
+            raise UnsafeRedirect(f"Yönlendirme reddedildi ({reason}): {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class UnsafeRedirect(urllib.error.URLError):
+    """Güncelleme sunucusu güvenilmeyen/https olmayan bir adrese yönlendirdi."""
+
+
+def _open_download(req, timeout: float, context=None):
+    """İndirme bağlantısını açar; yönlendirmeler `_SafeRedirectHandler` ile tek tek denetlenir."""
+    opener = urllib.request.build_opener(_SafeRedirectHandler, urllib.request.HTTPSHandler(context=context))
+    return opener.open(req, timeout=timeout)
 
 
 def normalize_checksum(value) -> Optional[str]:
@@ -179,6 +211,8 @@ class UpdateInstaller(QObject):
         return str(error)
 
     def _download_error_text(self, error: BaseException) -> str:
+        if isinstance(error, UnsafeRedirect):
+            return self._msg("update_err_redirect")
         if isinstance(error, urllib.error.HTTPError):
             return self._msg("update_err_http", code=error.code)
         if isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)):
@@ -258,27 +292,33 @@ class UpdateInstaller(QObject):
             else:
                 log_info("UYARI: Sunucu sağlama toplamı göndermedi; güncelleme DOĞRULANAMADI")
 
+            if self.current_total > MAX_UPDATE_BYTES:
+                return self._refuse("Güncelleme boyutu izin verilen sınırı aşıyor (bildirilen)", "update_pkg_too_big")
+
             self.downloaded_file = os.path.join(self.temp_dir, PACKAGE_NAME)
             part_file = f"{self.downloaded_file}.{self._attempt_no}.part"
             self._remove_stale()
 
             parsed = urllib.parse.urlparse(download_url)
-            ssl_context = ssl._create_unverified_context() if parsed.hostname in ("localhost", "127.0.0.1") else None
+            ssl_context = ssl._create_unverified_context() if is_local_dev_host(parsed.hostname) else None
             sep = "&" if parsed.query else "?"
             url = f"{download_url}{sep}_t={int(time.time()*1000)}"
             req = urllib.request.Request(url)
             req.add_header("User-Agent", "AppUpp/1.0 MediaCompressor-Updater")
             req.add_header("Cache-Control", "no-cache, no-store, must-revalidate")
 
-            with urllib.request.urlopen(req, timeout=30, context=ssl_context) as response:
+            expected = self.current_total  # güncelleme sunucusunun (API) bildirdiği boyut; 0 = bilinmiyor
+            with _open_download(req, 30, ssl_context) as response:
                 final_url = getattr(response, "geturl", lambda: url)()
-                final = urllib.parse.urlparse(final_url)
-                if final.scheme != "https" and (final.hostname or "") not in _LOCAL_HOSTS:
-                    log_error(f"Güncelleme güvensiz bir adrese yönlendirildi: {final_url}")
+                final_ok, final_reason = validate_download_url(final_url)
+                if not final_ok:  # yönlendirme zinciri zaten adım adım denetlendi; bu, son adresin ikinci denetimi
+                    log_error(f"Güncelleme güvensiz bir adrese yönlendirildi ({final_reason}): {final_url}")
                     self.download_failed.emit(self._msg("update_err_redirect"))
                     return False
                 announced = _int_or_zero(response.headers.get("Content-Length", 0))
                 total = announced or self.current_total
+                if total > MAX_UPDATE_BYTES:
+                    return self._refuse("Güncelleme boyutu izin verilen sınırı aşıyor (başlık)", "update_pkg_too_big")
                 self.current_total = total
                 downloaded = 0
                 with open(part_file, "wb") as f:
@@ -291,6 +331,8 @@ class UpdateInstaller(QObject):
                             break
                         f.write(chunk)
                         downloaded += len(chunk)
+                        if downloaded > MAX_UPDATE_BYTES:
+                            return self._refuse("Güncelleme boyutu izin verilen sınırı aşıyor (akış)", "update_pkg_too_big")
                         self._add_sample(downloaded)
                         self._emit_progress(downloaded, total)
             if attempt.cancelled:
@@ -302,6 +344,12 @@ class UpdateInstaller(QObject):
                 log_error(f"Güncelleme eksik indi: {downloaded}/{announced} bayt")
                 self.download_failed.emit(self._msg("update_err_incomplete"))
                 return False
+            if downloaded <= 0 or (announced and downloaded != announced) or (expected and downloaded != expected):
+                # Boş dosya ya da başlığın / güncelleme sunucusunun bildirdiği boyutla uyuşmayan dosya kurulmaz.
+                return self._refuse(
+                    f"Güncelleme boyutu uyuşmuyor: inen={downloaded} başlık={announced} bildirilen={expected}",
+                    "update_err_size_mismatch",
+                )
             if expect is not None:
                 actual = self._sha256_file(part_file)
                 if not hmac.compare_digest(actual, expect):
@@ -325,6 +373,12 @@ class UpdateInstaller(QObject):
                     os.remove(part_file)
                 except OSError:
                     pass
+
+    def _refuse(self, log_text: str, key: str) -> bool:
+        """İndirmeyi reddet: günlük + sayaç + arayüz dilinde ileti (yarım dosyayı `download_update`'in finally'si siler)."""
+        log_error(log_text)
+        self.download_failed.emit(self._msg(key))
+        return False
 
     def cancel_download(self) -> None:
         self._attempt.cancelled = True

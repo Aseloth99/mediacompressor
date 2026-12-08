@@ -93,6 +93,24 @@ class VersionInfoTests(unittest.TestCase):
         self.assertIn(f"StringStruct('FileVersion', '{dotted}')", text)
         self.assertIn(f"StringStruct('ProductVersion', '{dotted}')", text)
 
+    def test_description_is_the_plain_english_app_name_with_a_copyright(self) -> None:
+        """Windows FileDescription'i bildirimlerde / Gorev Yoneticisi'nde uygulama adi olarak gosterir: Ingilizce ama
+        yalin ad (aciklama cumlesi degil). Telif satiri var; kisisel e-posta yok."""
+        from src.utils.locales import get_app_name
+
+        text = (ROOT / "version_info.txt").read_text(encoding="utf-8")
+        strings = dict(re.findall(r"StringStruct\('([^']+)', '([^']*)'\)", text))
+        self.assertEqual(strings["FileDescription"], get_app_name("en"))
+        self.assertEqual(strings["FileDescription"], "Media Compressor")
+        self.assertEqual(strings["ProductName"], "Media Compressor")
+        self.assertEqual(strings["LegalCopyright"], "(c) 2026 MediaCompressor")
+        self.assertEqual(strings["OriginalFilename"], app_info.EXE_NAME)
+        self.assertNotIn("@", text, "e-posta adresi yok")
+        self.assertTrue(text.isascii() or "Sıkıştırıcı" not in "".join(strings.values()))
+        # dize tablosu ile ceviri kaydi ayni dili gostermeli: 0x0409 (Ingilizce-ABD), 1200 = Unicode
+        self.assertIn("'040904B0'", text)
+        self.assertIn("VarStruct('Translation', [1033, 1200])", text)
+
     def test_pyinstaller_can_parse_it(self) -> None:
         try:
             from PyInstaller.utils.win32 import versioninfo
@@ -158,6 +176,52 @@ class AtomicConfigTests(TempDirTestCase):
         cfg = self._config("[1, 2, 3]")
         self.assertEqual(cfg.data, json.loads(json.dumps(DEFAULTS)))
         self.assertTrue((self.path.parent / "config.json.corrupt").is_file())
+
+    def test_each_save_keeps_the_previous_valid_file_as_bak(self) -> None:
+        cfg = self._config()
+        cfg.set("accent", "mor")  # ilk kayit: eski dosya yok, yedek de yok
+        self.assertEqual(self.listing(self.path.parent), ["config.json"])
+        cfg.set("accent", "yesil")
+        self.assertEqual(self.listing(self.path.parent), ["config.json", "config.json.bak"])
+        backup = self.path.parent / "config.json.bak"
+        self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["accent"], "mor")
+        self.assertEqual(cfg.backup_path, str(backup))
+
+    def test_a_corrupt_file_never_replaces_a_good_backup(self) -> None:
+        cfg = self._config()
+        cfg.set("accent", "mor")
+        cfg.set("accent", "yesil")  # .bak = mor
+        self.path.write_text('{"accent": bozuk', encoding="utf-8")
+        cfg.set("accent", "mavi")
+        backup = self.path.parent / "config.json.bak"
+        self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["accent"], "mor")
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["accent"], "mavi")
+
+    def test_corrupt_file_is_recovered_from_the_bak_copy(self) -> None:
+        cfg = self._config()
+        cfg.set("accent", "mor")
+        cfg.set("theme", "dark")  # .bak: accent=mor (theme henuz yok)
+        self.path.write_text('{"accent": "mor", bozuk', encoding="utf-8")
+        with mock.patch.object(config_module, "resolve_user_config", return_value=(str(self.path), None)):
+            restored = Config()
+        self.assertEqual(restored.data["accent"], "mor", "yedekteki ayarlar geri geldi")
+        self.assertEqual(restored.data["theme"], DEFAULTS["theme"])
+        self.assertEqual((self.path.parent / "config.json.corrupt").read_text(encoding="utf-8"), '{"accent": "mor", bozuk')
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["accent"], "mor", "ana dosya yeniden yazildi")
+
+    def test_corrupt_file_and_corrupt_backup_fall_back_to_defaults(self) -> None:
+        path = self.tmp / "cfg" / "config.json"
+        path.parent.mkdir(exist_ok=True)
+        (path.parent / "config.json.bak").write_text("[bozuk", encoding="utf-8")
+        cfg = self._config('{"accent": bozuk')
+        self.assertEqual(cfg.data, json.loads(json.dumps(DEFAULTS)))
+        self.assertFalse(self.path.exists())
+
+    def test_a_failing_backup_copy_does_not_stop_the_save(self) -> None:
+        cfg = self._config()
+        cfg.set("accent", "mor")
+        with mock.patch.object(config_module.shutil, "copyfile", side_effect=OSError("kilitli")):
+            self.assertTrue(cfg.save())
 
     def test_utf8_bom_file_loads_normally(self) -> None:
         cfg = self._config(b"\xef\xbb\xbf" + json.dumps({"accent": "bomlu"}).encode("utf-8"))

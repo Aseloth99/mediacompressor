@@ -1,7 +1,7 @@
 """Sistem tepsisi simgesi (her zaman vardır).
 
-Menü iskeleti (tüm uygulamalarda aynı): [Güncelle · vX] · ayırıcı · Göster/Gizle (pencere durumuna göre) · ayırıcı ·
-Ayarlar · Tema ▸ · Dil ▸ · ayırıcı · Çıkış. Simgeye tek tık pencereyi açar/öne getirir (çift tık da aynı).
+Menü iskeleti (tüm uygulamalarda aynı, AYIRICI YOK): [Güncelle · vX] · Göster/Gizle (pencere durumuna göre) ·
+Ayarlar · Tema ▸ · Dil ▸ · Çıkış. Simgeye tek tık pencereyi açar/öne getirir (çift tık da aynı).
 """
 
 from PyQt6.QtCore import QTimer
@@ -24,7 +24,7 @@ class TrayIcon(QSystemTrayIcon):
         menu = QMenu()
         self.menu = menu
 
-        # Güncelleme satırı menünün EN ÜSTÜNDE ve kalın; yalnızca güncelleme bekliyorsa görünür (altındaki ayırıcıyla birlikte).
+        # Güncelleme satırı menünün EN ÜSTÜNDE ve kalın; yalnızca güncelleme bekliyorsa görünür.
         # Renkli menü simgeleri (Lumina ⋯ menüsüyle aynı anlam/renk): güncelle yeşil, göster çivit göz, ayarlar mor
         # dişli, dil vurgu küre, çıkış kırmızı kapı. Tema alt menüsü kendi tema simgesini korur.
         self.update_action = QAction(icons.menu_icon("update"), "", menu)
@@ -33,14 +33,11 @@ class TrayIcon(QSystemTrayIcon):
         self.update_action.setFont(bold)
         self.update_action.triggered.connect(self._open_update)
         menu.addAction(self.update_action)
-        self.update_separator = menu.addSeparator()
 
         # Göster/Gizle: etiket menü her açıldığında pencere durumuna göre ayarlanır
         self.show_action = QAction(icons.menu_icon("view"), t("tray_show", lang), menu)
         self.show_action.triggered.connect(self._toggle_window)
         menu.addAction(self.show_action)
-
-        menu.addSeparator()
 
         self.settings_action = QAction(icons.menu_icon("settings"), t("settings", lang), menu)
         self.settings_action.triggered.connect(window._open_settings)
@@ -71,8 +68,6 @@ class TrayIcon(QSystemTrayIcon):
             self.lang_group.addAction(act)
             self.lang_menu.addAction(act)
             self._lang_actions[code] = act
-
-        menu.addSeparator()
 
         self.quit_action = QAction(icons.menu_icon("exit"), t("tray_quit", lang), menu)
         self.quit_action.triggered.connect(lambda: QTimer.singleShot(0, window.force_quit))
@@ -199,7 +194,6 @@ class TrayIcon(QSystemTrayIcon):
             text = t("update_now", self.lang)
         self.update_action.setText(text)
         self.update_action.setVisible(self._update_pending)
-        self.update_separator.setVisible(self._update_pending)
 
     def _open_update(self):
         """Doğrudan kurmaz: güncelleme penceresini açar (ana pencere gizliyken de öne gelir). Menü kapandıktan sonra."""

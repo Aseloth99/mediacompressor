@@ -15,6 +15,8 @@ from copy import deepcopy
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # offscreen platformda yazi tipi veritabani yok: gercek glifler icin (bkz. _support.py)
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 sys.path.insert(0, os.path.dirname(__file__))
 from _support import ROOT  # noqa: E402
 
@@ -116,7 +118,7 @@ class TitleBarMenuTests(_Base):
 
         self.assertEqual(parts(actions[0]), ["Dosya Seç…", "Ctrl+O"])
         self.assertEqual(parts(actions[1]), ["Klasör Seç…", "Ctrl+Shift+O"])
-        self.assertEqual(parts(actions[2]), ["Çıkış Klasörünü Aç", "Ctrl+Shift+E"])
+        self.assertEqual(parts(actions[2]), ["Çıktı Klasörünü Aç", "Ctrl+Shift+E"])
         self.assertEqual(parts(actions[4]), ["Çıkış", "Ctrl+Q"])
         for act in (actions[0], actions[1], actions[2], actions[4]):
             self.assertFalse(act.icon().isNull(), "vektör simge")
@@ -262,10 +264,10 @@ class TrayMenuTests(_Base):
             else:
                 kinds.append(act.text())
         self.assertEqual(kinds, [
-            "Şimdi Güncelle", "---", "Göster", "---", "Ayarlar", "menu:Tema", "menu:Dil", "---", "Çıkış",
-        ])
+            "Şimdi Güncelle", "Göster", "Ayarlar", "menu:Tema", "menu:Dil", "Çıkış",
+        ], "tepsi menüsünde ayırıcı yok")
         self.assertIs(actions[0], tray.update_action)
-        self.assertIs(actions[2], tray.show_action)
+        self.assertIs(actions[1], tray.show_action)
         self.assertIs(actions[-1], tray.quit_action)
 
     def test_theme_submenu_is_system_dark_light(self) -> None:
@@ -668,7 +670,9 @@ class ChromeDialogTests(_Base):
         self.addCleanup(dlg.deleteLater)
         self.assertEqual(dlg.windowTitle(), "Hakkında")
         self.assertIn("macik.com.tr", dlg.link.text())
-        self.assertIn("v", dlg.version_label.text())
+        from src.core.app_info import VERSION
+
+        self.assertTrue(dlg.version_label.text().startswith(f"Sürüm {VERSION} "), dlg.version_label.text())
 
 
 class MessageBoxWiringTests(WindowCase):
@@ -755,9 +759,67 @@ class SettingsHeaderTests(_Base):
         self.addCleanup(dlg.deleteLater)
         texts = [lab.text() for lab in dlg.findChildren(QLabel)]
         self.assertEqual(sum(VERSION in text for text in texts), 1, texts)
-        headers = [lab.text() for lab in dlg.findChildren(QLabel) if lab.objectName() == "section_header"]
-        self.assertIn("Medya Sıkıştırıcı", headers)
         self.assertIn(VERSION, dlg.update_status.text())
+
+    def test_each_page_is_one_card_with_a_neutral_section_header(self) -> None:
+        """Ayarlar sayfaları tek kart düzeninde: kart + sekmenin adını taşıyan nötr 12pt başlık (uygulama adı değil)."""
+        from PyQt6.QtWidgets import QFrame
+
+        from src.utils import theme_manager as tm
+
+        theme = ThemeManager(self.app)
+        theme.apply_from_setting("dark", "rose")
+        dlg = SettingsDialog(_config(language="tr"), "", "", None, theme=theme)
+        self.addCleanup(dlg.deleteLater)
+        self.assertEqual(dlg.stack.count(), 2)
+        self.assertEqual([h.text() for h in dlg.page_headers], ["Genel", "Güncellemeler"])
+        self.assertEqual([h.text() for h in dlg.page_headers], [b.text() for b in dlg.nav_buttons])
+        for index, (card, header) in enumerate(zip(dlg.page_cards, dlg.page_headers)):
+            page = dlg.stack.widget(index)
+            cards = [f for f in page.findChildren(QFrame) if f.objectName() == "settings_card"]
+            self.assertEqual(cards, [card], "sayfa başına tek kart")
+            self.assertIs(page.layout().itemAt(0).widget(), card)
+            self.assertEqual(page.layout().count(), 1, "sayfanın tüm içeriği kartın içinde")
+            self.assertEqual(header.objectName(), "section_header")
+            self.assertIs(card.layout().itemAt(0).widget(), header, "başlık kartın ilk satırı")
+        for control in (dlg.lang_combo, dlg.theme_combo, dlg.start_win, dlg.notify):
+            self.assertTrue(dlg.page_cards[0].isAncestorOf(control))
+        for control in (dlg.auto_update, dlg.auto_install, dlg.check_btn, dlg.update_status):
+            self.assertTrue(dlg.page_cards[1].isAncestorOf(control))
+        for base, dark in ((tm.DARK, True), (tm.LIGHT, False)):
+            p = tm._with_accent(base, "rose", dark)
+            sheet = tm._build(p)
+            header_rule = _strict_rule(sheet, "QLabel#section_header")
+            self.assertIn("font-size: 12pt;", header_rule)
+            self.assertNotIn("color", header_rule, "nötr: vurgu rengi değil, genel yazı rengi")
+            card_rule = _strict_rule(sheet, "QFrame#adv_card, QFrame#settings_card")
+            for decl in (f"background-color: {p['sunken']};", f"border: 1px solid {p['border']};", "border-radius: 10px;"):
+                self.assertIn(decl, card_rule)
+
+    def test_selected_accent_ring_uses_the_theme_text_colour(self) -> None:
+        theme = ThemeManager(self.app)
+        for name in ("dark", "light"):
+            theme.apply_from_setting(name, "cyan")
+            dlg = SettingsDialog(_config(language="tr", accent="cyan"), "", "", None, theme=theme)
+            self.addCleanup(dlg.deleteLater)
+            text = theme.get_palette()["text"]
+            selected = dlg._accent_btns["cyan"].styleSheet()
+            self.assertIn(f"border: 2px solid {text};", selected, name)
+            if name == "light":
+                self.assertNotIn("#ffffff", selected.lower(), "beyaz halka açık zeminde kayboluyordu")
+            other = dlg._accent_btns["rose"].styleSheet()
+            self.assertNotIn(f"solid {text}", other, "seçili olmayan nokta kendi renginde halkalı")
+            for btn in dlg._accent_btns.values():
+                self.assertEqual((btn.width(), btn.height()), (28, 28))
+                self.assertIn("border-radius: 14px;", btn.styleSheet())
+        # tema pencere açıkken değişince (canlı önizleme) halka yeni yazı rengine geçer
+        theme.apply_from_setting("dark", "cyan")
+        dlg = SettingsDialog(_config(language="tr", accent="cyan"), "", "", None, theme=theme)
+        self.addCleanup(dlg.deleteLater)
+        dlg.theme_combo.setCurrentIndex(2)  # Açık
+        light_text = theme.get_palette()["text"]
+        self.assertIn(f"border: 2px solid {light_text};", dlg._accent_btns["cyan"].styleSheet())
+        dlg.reject()  # önceki temaya döner
 
 
 class ScrollBarStyleTests(unittest.TestCase):
@@ -1052,6 +1114,257 @@ class SharedLookTests(_Base):
             for small in ('QPushButton[class="ghost-mini"]', 'QPushButton[class="menu-button"]'):
                 self.assertIn("font-size: 9pt;", _strict_rule(sheet, small), small)
                 self.assertIn("font-weight: 600;", _strict_rule(sheet, small), small)
+
+    # ---- Aralık 2026 tutarlılık turu: pencere düğmeleri, sayı kutusu, menü / ipucu / toast ----------------------
+    def test_window_buttons_are_34x28_with_16_px_drawn_glyphs_and_radius_6(self) -> None:
+        from src.gui import icons
+        from src.gui.title_bar import GlyphButton
+
+        self.assertEqual(icons.WINDOW_BUTTON_SIZE, (34, 28))
+        self.assertEqual(icons.WINDOW_GLYPH_PX, 16)
+        self.assertEqual(icons.WINDOW_BUTTON_RADIUS, 6)
+        for _dark, _p, sheet in self._sheets():
+            size = _strict_rule(
+                " ".join(sheet.split()), 'QFrame#title_bar QPushButton[class="title-button"], '
+                                         'QFrame#title_bar QPushButton[class="title-button-close"]')
+            for decl in ("min-width: 34px;", "max-width: 34px;", "min-height: 28px;", "max-height: 28px;"):
+                self.assertIn(decl, size)
+            for rule in ('QPushButton[class="title-button"]', 'QPushButton[class="title-button-close"]'):
+                self.assertIn("border-radius: 6px;", _strict_rule(sheet, rule), rule)
+        theme = ThemeManager(self.app)
+        for name in ("dark", "light"):
+            theme.apply_from_setting(name, "cyan")
+            bar = TitleBar()
+            self.addCleanup(bar.deleteLater)
+            bar.set_update_available("1.2.3")
+            bar.resize(1000, TITLE_BAR_HEIGHT)
+            bar.show()
+            _settle()
+            for btn in (bar.update_btn, bar.min_btn, bar.max_btn, bar.close_btn):
+                self.assertIsInstance(btn, GlyphButton)
+                self.assertEqual((btn.width(), btn.height()), (34, 28), name)
+                self.assertEqual(btn.text(), "", "çizim glif: metin karakteri (−, ×) yok")
+
+    def test_dialog_close_button_is_34x28_too(self) -> None:
+        ThemeManager(self.app).apply_from_setting("dark", "cyan")
+        for dlg in (UpdateDialog("1.2.3", "", False, None, lang="tr"), AboutDialog(None, "tr"),
+                    ChromeDialog(None, resizable=True)):
+            self.addCleanup(dlg.deleteLater)
+            close = dlg._cd_bar.close_btn
+            self.assertEqual((close.width(), close.height()), (34, 28), type(dlg).__name__)
+            if dlg._cd_max is not None:
+                self.assertEqual((dlg._cd_max.width(), dlg._cd_max.height()), (34, 28))
+
+    def test_spin_box_looks_like_the_other_inputs(self) -> None:
+        """Kırp penceresindeki süre kutusu: 36 px, temalı, yerel ok düğmesi yok (QComboBox / QLineEdit ile aynı kutu)."""
+        from PyQt6.QtWidgets import QAbstractSpinBox, QLineEdit, QVBoxLayout, QWidget
+
+        from src.gui.trim_dialog import TimeSpin
+
+        for _dark, p, sheet in self._sheets():
+            spin = _strict_rule(sheet, "QAbstractSpinBox")
+            edit = _strict_rule(sheet, "QLineEdit")
+            for decl in (f"background-color: {p['raised']};", f"color: {p['text']};", f"border: 1px solid {p['border']};",
+                         "border-radius: 10px;", "padding: 0px 10px;", "min-height: 34px;"):
+                self.assertIn(decl, spin)
+                self.assertIn(decl, edit, "satır kutusuyla aynı bildirimler")
+            self.assertIn(f"border: 1px solid {p['accent']};", _strict_rule(sheet, "QAbstractSpinBox:focus"))
+            arrows = _strict_rule(sheet, "QAbstractSpinBox::up-button, QAbstractSpinBox::down-button")
+            self.assertIn("width: 0px;", arrows)
+        theme = ThemeManager(self.app)
+        for name in ("dark", "light"):
+            theme.apply_from_setting(name, "cyan")
+            host = QWidget()
+            self.addCleanup(host.deleteLater)
+            lay = QVBoxLayout(host)
+            spin, edit = TimeSpin(125.0), QLineEdit()
+            lay.addWidget(spin)
+            lay.addWidget(edit)
+            host.show()
+            _settle()
+            self.assertEqual((spin.height(), edit.height()), (36, 36), name)
+            self.assertEqual(spin.buttonSymbols(), QAbstractSpinBox.ButtonSymbols.NoButtons)
+            spin.setValue(61.5)
+            self.assertEqual(spin.text(), "1:01.5")
+            self.assertGreaterEqual(spin.width(), spin.fontMetrics().horizontalAdvance("1:00:00.0") + 22, "metin sığar")
+
+    def test_tooltip_menu_and_toast_follow_one_spec_in_both_themes(self) -> None:
+        """Menü / ipucu / toast kuralları iki temada aynı biçimde; yalnızca palet değerleri değişir (ortak ölçünün kaynağı)."""
+        from src.utils import theme_manager as tm
+
+        shapes = []
+        for _dark, p, sheet in self._sheets():
+            tip = _strict_rule(sheet, "QToolTip")
+            self.assertEqual(tip, f"background-color: {p['raised']}; color: {p['text']}; border: 1px solid {p['border']}; "
+                                  "border-radius: 8px; padding: 6px 10px;")
+            menu = _strict_rule(sheet, "QMenu")
+            self.assertEqual(menu, f"background-color: {p['raised']}; border: 1px solid {p['border']}; "
+                                   "border-radius: 10px; padding: 6px;")
+            item = _strict_rule(sheet, "QMenu::item")
+            self.assertEqual(item, f"padding: 8px 28px 8px 16px; border-radius: 6px; color: {p['text']};")
+            self.assertIn(f"background-color: {p['accent']};", _strict_rule(sheet, "QMenu::item:selected"))
+            self.assertIn("height: 1px;", _strict_rule(sheet, "QMenu::separator"))
+            toast = _strict_rule(sheet, "QFrame#toast")
+            self.assertEqual(toast, f"background-color: {p['toast_bg']}; border: 1px solid {p['toast_border']}; "
+                                    "border-radius: 10px;")
+            self.assertIn(f"color: {p['toast_text']};", _strict_rule(sheet, "QFrame#toast QLabel#toast_text"))
+            self.assertIn(f"color: {p['toast_accent']};", _strict_rule(sheet, "QFrame#toast QPushButton#toast_action"))
+            # kural kümesi: renkler dışında iki tema birebir aynı metin
+            neutral = re.sub(r"ms_(chev|check)_[0-9a-f]+_x\d+\.png", "img", sheet)
+            shapes.append(re.sub(r"#[0-9a-fA-F]{3,8}\b", "#", neutral))
+        self.assertEqual(shapes[0], shapes[1], "koyu ve açık tema aynı kurallardan oluşur")
+        from PyQt6.QtGui import QColor
+
+        palettes = {dark: p for dark, p, _sheet in self._sheets()}
+        for p in palettes.values():
+            for key in ("toast_bg", "toast_border", "toast_text", "toast_accent", "toast_hover", "toast_muted"):
+                self.assertRegex(p[key], r"^#[0-9a-fA-F]{6}$", key)  # opak renk (8 haneli hex QSS'te yanlış karışır)
+            self.assertGreaterEqual(tm.contrast_ratio(p["toast_text"], p["toast_bg"]), 7.0)
+            self.assertGreaterEqual(tm.contrast_ratio(p["toast_accent"], p["toast_bg"]), 3.0)
+            self.assertGreaterEqual(tm.contrast_ratio(p["text"], p["raised"]), 7.0, "menü ve ipucu yazısı")
+        # toast temanın tersi: koyu temada açık kutu, açık temada koyu kutu
+        self.assertGreater(QColor(palettes[True]["toast_bg"]).lightness(), 128)
+        self.assertLess(QColor(palettes[False]["toast_bg"]).lightness(), 128)
+
+
+class SharedWiringTests(WindowCase):
+    """Ortak modüllerin kancaları uygulamanın temasına bağlanır."""
+
+    def tearDown(self) -> None:
+        from src.gui import update_check_ui
+
+        update_check_ui.configure(None)
+        super().tearDown()
+
+    def test_new_version_line_uses_the_readable_accent_tone(self) -> None:
+        from src.gui import update_check_ui
+        from src.utils import theme_manager as tm
+
+        win = self.make_window(accent="rose")
+        win.theme.apply_from_setting("dark", "rose")
+        provider = update_check_ui._ACCENT_TEXT
+        self.assertIsNotNone(provider, "MainWindow update_check_ui.configure(...) çağırır")
+        self.assertEqual(provider(True).lower(), tm.ACCENTS["rose"]["accent"].lower())
+        self.assertEqual(provider(False).lower(), tm.ACCENTS["rose"]["accent2"].lower())
+        win.theme.apply_from_setting("light", "teal")  # Ayarlar'daki canlı önizleme: kayıtlı ayar değil, etkin vurgu
+        self.assertEqual(provider(False).lower(), tm.ACCENTS["teal"]["accent2"].lower())
+        self.assertEqual(provider(False).lower(), win.theme.get_palette()["accent_text"].lower())
+
+    def test_message_box_input_gets_the_apps_combo_arrow(self) -> None:
+        from src.utils import theme_manager as tm
+
+        self.make_window()
+        self.assertIs(message_box._CFG["combo_arrow"], tm.combo_arrow_qss)
+        qss = " ".join(tm.combo_arrow_qss("QComboBox#mb_input", "#9e9e9e").split())
+        self.assertIn("QComboBox#mb_input::drop-down { subcontrol-origin: padding; subcontrol-position: center right; "
+                      "width: 28px; border: none; background: transparent; }", qss)
+        self.assertIn("ms_chev_9e9e9e_x4.png", qss)
+        self.assertIn("width: 12px; height: 12px;", qss)
+
+
+class SharedTextTests(_Base):
+    """Beş uygulamada aynı yazılan metinler (Aralık 2026)."""
+
+    def test_update_check_texts(self) -> None:
+        self.assertEqual(t("update_check_failed", "tr"), "Güncelleme kontrol edilemedi")
+        self.assertEqual(t("update_check_failed", "en"), "Could not check for updates")
+        self.assertTrue(t("update_check_failed_msg", "tr").startswith("Güncelleme kontrol edilemedi."))
+        self.assertTrue(t("update_check_failed_msg", "en").startswith("Could not check for updates."))
+        self.assertEqual(t("check_now", "en"), "Check for Updates")
+        for lang in ("tr", "en"):
+            for key, value in LOCALES[lang].items():
+                self.assertNotIn("denetlenemedi", value, f"{lang}.{key}")
+
+    def test_update_window_texts(self) -> None:
+        self.assertEqual(t("update_available_title", "tr").format(app="Medya Sıkıştırıcı", version="1.2.3"),
+                         "Medya Sıkıştırıcı Sürüm 1.2.3 Mevcut")
+        self.assertEqual(t("update_available_title", "en").format(app="Media Compressor", version="1.2.3"),
+                         "Media Compressor Version 1.2.3 Available")
+        self.assertEqual((t("update_now", "tr"), t("update_now", "en")), ("Şimdi Güncelle", "Update Now"))
+        self.assertEqual((t("update_retry", "tr"), t("update_retry", "en")), ("Tekrar Dene", "Try Again"))
+        self.assertEqual((t("update_notes", "tr"), t("update_notes", "en")), ("Sürüm Notları", "Release Notes"))
+        self.assertEqual((t("update_later", "tr"), t("update_later", "en")), ("Daha Sonra", "Later"))
+        for key in ("update_available_title", "about_version_line"):
+            self.assertNotIn("Sürüm v", LOCALES["tr"][key], key)
+            self.assertNotIn("Version v", LOCALES["en"][key], key)
+        self.assertEqual(t("about_version_line", "tr").format("1.2.3"), "Sürüm 1.2.3 — Video & Medya Sıkıştırıcı")
+
+    def test_output_folder_is_cikti_everywhere(self) -> None:
+        for key, value in LOCALES["tr"].items():
+            self.assertNotIn("Çıkış Klasör", value, key)
+            self.assertNotIn("Çıkış klasör", value, key)
+        self.assertEqual(t("output_folder", "tr"), "Çıktı Klasörü")
+        self.assertEqual(t("section_output", "tr"), "Çıktı Klasörü")
+        self.assertEqual(t("menu_open_output", "tr"), "Çıktı Klasörünü Aç")
+        self.assertEqual(t("tray_quit", "tr"), "Çıkış", "uygulamadan çıkış ayrı sözcük")
+
+    def test_shared_option_and_colour_names(self) -> None:
+        self.assertEqual(t("show_notifications", "tr"), "Masaüstü Bildirimlerini Göster")
+        self.assertEqual(t("show_notifications", "en"), "Show Desktop Notifications")
+        self.assertEqual((t("accent_orange", "tr"), t("accent_orange", "en")), ("Kehribar", "Amber"))
+        dlg = SettingsDialog(_config(language="en"), "", "", None)
+        self.addCleanup(dlg.deleteLater)
+        self.assertEqual(dlg.notify.text(), "Show Desktop Notifications")
+
+    def test_no_exclamation_marks_in_user_facing_texts(self) -> None:
+        for lang, table in LOCALES.items():
+            for key, value in table.items():
+                self.assertNotIn("!", value, f"{lang}.{key}: {value}")
+
+    def test_ellipsis_only_on_commands_that_open_a_picker_or_ask_for_input(self) -> None:
+        commands_with_ellipsis = {"menu_add_files", "menu_add_folder", "trim_menu", "preview_save_btn", "custom_option"}
+        progress = {"checking", "gpu_detecting", "trim_loading", "update_downloading", "stopping", "log_job_start",
+                    "log_video_start", "log_ffmpeg_downloading", "preview_calculating", "preview_calculating_frame",
+                    "preview_calculating_fmt", "preview_loading_frame", "update_installing"}
+        for lang, table in LOCALES.items():
+            for key, value in table.items():
+                if "…" in value and key not in progress:
+                    self.assertIn(key, commands_with_ellipsis, f"{lang}.{key}: {value}")
+            for key in commands_with_ellipsis:
+                self.assertTrue(table[key].endswith("…"), f"{lang}.{key}")
+
+    def test_file_sizes_have_one_decimal(self) -> None:
+        from src.utils.helpers import format_bytes
+
+        self.assertEqual(format_bytes(1536), "1.5 KB")
+        self.assertEqual(format_bytes(12_345_678), "11.8 MB")
+        self.assertEqual(format_bytes(5 * 1024 ** 3), "5.0 GB")
+        self.assertEqual(format_bytes(512), "512 B")
+
+    def test_empty_state_headings_are_sentence_case(self) -> None:
+        self.assertEqual(t("queue_empty_title", "tr"), "Kuyruk boş")
+        self.assertEqual(t("preview_empty_title", "tr"), "Resim veya video seçin")
+        self.assertEqual(t("queue_empty_title", "en"), "The queue is empty")
+        self.assertEqual(t("preview_empty_title", "en"), "Choose an image or video")
+
+
+class NotificationTitleTests(WindowCase):
+    """Bildirim başlığı uygulamanın adı değil, olayın adıdır (Title Case)."""
+
+    def test_job_finished_and_stopped(self) -> None:
+        for lang, cancelled, title in (("tr", False, "Sıkıştırma Tamamlandı"), ("tr", True, "Sıkıştırma Durduruldu"),
+                                       ("en", False, "Compression Complete"), ("en", True, "Compression Stopped")):
+            win = self.make_window(language=lang)
+            with mock.patch.object(win, "isActiveWindow", return_value=False), \
+                    mock.patch.object(mw.QApplication, "alert"), \
+                    mock.patch.object(win.notifier, "notify", return_value=True) as notify:
+                win._announce_job_finished(cancelled=cancelled, failed=0, saved=0)
+            self.assertEqual(notify.call_args.args[0], title)
+            self.assertNotEqual(notify.call_args.args[0], locales.get_app_name(lang))
+
+    def test_update_installed_and_failed(self) -> None:
+        from src.core.app_info import VERSION
+
+        win = self.make_window(language="tr", show_notifications=True)
+        with mock.patch.object(win.notifier, "notify", return_value=True) as notify:
+            win.show_updated_notice("0.9.0")
+        self.assertEqual(notify.call_args.args, ("Güncelleme Kuruldu", f"Medya Sıkıştırıcı v{VERSION} sürümüne güncellendi."))
+        win.tray = mock.MagicMock()
+        win._notify_silent_failure("x")
+        self.assertEqual(win.tray.notify.call_args.args[0], "Güncelleme Tamamlanamadı")
+        win.tray = None
+        self.assertEqual(t("notify_update_installed", "en"), "Update Installed")
+        self.assertEqual(t("notify_update_failed", "en"), "Update Failed")
 
 
 if __name__ == "__main__":

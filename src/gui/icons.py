@@ -354,24 +354,34 @@ def app_fallback_pixmap(size: int = 22, color: str = DEFAULT_ICON_COLOR) -> QPix
 
 
 # ---------------------------------------------------------------------- pencere düğmesi glifleri (32'lik ızgara)
-# Dört PyQt uygulamasında aynı: büyüt (tek kare), geri yükle (üst üste iki kare; arkadaki öndekinin altından görünmez)
-# ve başlıktaki "güncelleme hazır" oku. Düğmenin paintEvent'inde doğrudan çizilir: her ölçekte (%100/%125/%150) keskin.
-WINDOW_GLYPHS = ("maximize", "restore", "update")
-# 32'lik ızgaranın düğmede kapladığı mantıksal kare: 7.5 birim = 4 px, böylece büyüt karesinin kenarları ve okun gövdesi
-# %100/%125/%150/%200 ölçekte tam piksele oturur (□ 8 px, çizgi ≈ 1 px: yanındaki ince "−" ve "×" ile aynı iri).
-WINDOW_GLYPH_PX = 32 * 8 / 15
-_SNAP_REF = {"maximize": (8.5, 8.5), "restore": (8.0, 11.5), "update": (16.0, 9.0)}  # piksel merkezine oturan nokta
+# Dört PyQt uygulamasında aynı: küçült (yatay çizgi), büyüt (tek kare), geri yükle (üst üste iki kare; arkadaki öndekinin
+# altından görünmez), kapat (çarpı) ve başlıktaki "güncelleme hazır" oku. Hiçbiri metin glifi ("−", "×") değildir: düğmenin
+# paintEvent'inde doğrudan çizilir, her ölçekte (%100/%125/%150) keskin kalır.
+WINDOW_GLYPHS = ("minimize", "maximize", "restore", "close", "update")
+# Ortak pencere düğmesi ölçüsü (Lumina ile aynı): 34x28 px düğme, 6 px köşe, 32'lik ızgaradan 16 px çizilen glif.
+WINDOW_BUTTON_SIZE = (34, 28)
+WINDOW_BUTTON_RADIUS = 6
+WINDOW_GLYPH_PX = 16.0
+# piksel merkezine oturan nokta (çapraz çizgili "close" kaydırılmaz)
+_SNAP_REF = {"minimize": (16.0, 16.5), "maximize": (8.5, 8.5), "restore": (8.0, 11.5), "update": (16.0, 9.0)}
 
 
 def paint_window_glyph(painter: QPainter, target: QRectF, kind: str, color) -> None:
-    """`kind` ("maximize" | "restore" | "update") glifini `target` karesine (32'lik ızgara) `color` ile çizer."""
+    """`kind` (bkz. WINDOW_GLYPHS) glifini `target` karesine (32'lik ızgara) `color` ile çizer."""
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.translate(target.x(), target.y())
     painter.scale(target.width() / 32.0, target.height() / 32.0)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     ink = QColor(color)
-    if kind == "maximize":
+    if kind == "minimize":
+        painter.setPen(_pen(ink, 2.0))
+        painter.drawLine(QPointF(9, 16.5), QPointF(23, 16.5))
+    elif kind == "close":
+        painter.setPen(_pen(ink, 2.05))
+        painter.drawLine(QPointF(10, 10), QPointF(22, 22))
+        painter.drawLine(QPointF(22, 10), QPointF(10, 22))
+    elif kind == "maximize":
         painter.setPen(_pen(ink, 1.85))
         painter.drawRoundedRect(QRectF(8.5, 8.5, 15, 15), 2.2, 2.2)
     elif kind == "restore":

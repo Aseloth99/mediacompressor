@@ -55,7 +55,7 @@ class _MaxButton(QAbstractButton):
         super().__init__(parent)
         self._pal = pal
         self._maximized = False
-        self.setFixedSize(32, 26)
+        self.setFixedSize(*icons.WINDOW_BUTTON_SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         _plain(self, "mb_max")
@@ -77,7 +77,7 @@ class _MaxButton(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.underMouse() or self.isDown():
             path = QPainterPath()
-            path.addRoundedRect(QRectF(self.rect()), 6, 6)
+            path.addRoundedRect(QRectF(self.rect()), icons.WINDOW_BUTTON_RADIUS, icons.WINDOW_BUTTON_RADIUS)
             painter.fillPath(path, QColor(self._pal["surface"] if not self.isDown() else self._pal["sunken"]))
         icons.paint_centered_window_glyph(painter, QRectF(self.rect()), self.glyph, self._pal["text"])
         painter.end()
@@ -152,6 +152,7 @@ class ChromeDialog(_ChromeDialog):
     def _cd_bar_widget(self) -> QWidget:
         bar = _TitleBar(self, self._pal, self._title_text, self._title_icon(), self._inner)
         # ✕ = işletim sistemi çerçevesindeki X gibi close(): closeEvent temizlikleri çalışır, QDialog.closeEvent reject()'i çağırır
+        bar.close_btn.setFixedSize(*icons.WINDOW_BUTTON_SIZE)  # ortak kutunun ✕'i (32x26) pencere düğmesi ölçüsüne
         bar.close_btn.clicked.disconnect()
         bar.close_btn.clicked.connect(lambda _checked=False: self.close())
         self._cd_bar = bar

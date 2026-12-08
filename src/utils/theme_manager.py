@@ -248,6 +248,18 @@ def _chevron_url(color: str) -> str:
     return dest.replace("\\", "/")
 
 
+def combo_arrow_qss(selector: str, color: str) -> str:
+    """`selector` açılır kutusunun ok bölümü (ortak ok: 28 px düz bölme, 12x12 ince ok, `color` renginde). Ortak mesaj
+    kutusundaki girdi kutusu da uygulamanın okunu kullansın diye `message_box.configure(combo_arrow_provider=...)`e verilir."""
+    return f"""
+        {selector}::drop-down {{
+            subcontrol-origin: padding; subcontrol-position: center right;
+            width: 28px; border: none; background: transparent;
+        }}
+        {selector}::down-arrow {{ image: url("{_chevron_url(color)}"); width: 12px; height: 12px; }}
+    """
+
+
 def _check_url(color: str) -> str:
     """Onay kutusu tiki: FlexiKey/TransferTCP ile aynı çizim — 16x16 içerik kutusunda (3,8)-(6,11)-(13,4),
     2.2 px yuvarlak uçlu kalem, 4x PNG. QImage ile çizilir (QGuiApplication gerekmez)."""
@@ -489,10 +501,10 @@ def _build(p: dict) -> str:
         QFrame#title_bar QPushButton[class="title-button-close"] {{
             padding: 0px;
             margin: 0px;
-            min-width: 26px;
-            max-width: 26px;
-            min-height: 22px;
-            max-height: 22px;
+            min-width: 34px;
+            max-width: 34px;
+            min-height: 28px;
+            max-height: 28px;
         }}
 
         QPushButton[class="title-button-close"] {{
@@ -588,6 +600,32 @@ def _build(p: dict) -> str:
             min-height: 60px;
             selection-background-color: {p['accent']};
             selection-color: {p['selected_text']};
+        }}
+        /* sayı / süre kutusu (Kırp penceresi): öbür girdilerle aynı 36 px kutu; yerel ok düğmeleri yok */
+        QAbstractSpinBox {{
+            background-color: {p['raised']};
+            color: {p['text']};
+            border: 1px solid {p['border']};
+            border-top-color: {p['hi']};
+            border-left-color: {p['hi']};
+            border-radius: 10px;
+            padding: 0px 10px;
+            min-height: 34px;
+            max-height: 34px;     /* + 1 px kenar x2 = 36 px (Qt sayı kutusuna birkaç piksel ekliyordu) */
+            selection-background-color: {p['accent']};
+            selection-color: {p['selected_text']};
+        }}
+        QAbstractSpinBox:focus {{
+            border: 1px solid {p['accent']};
+        }}
+        QAbstractSpinBox:disabled {{
+            background-color: {p['base']};
+            color: {p['text_muted']};
+        }}
+        QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+            width: 0px;
+            height: 0px;
+            border: none;
         }}
         QComboBox {{
             background-color: {p['raised']};
@@ -986,12 +1024,14 @@ def _build(p: dict) -> str:
             border: 1px solid {p['danger']};
             border-radius: 8px;
         }}
-        QFrame#adv_card {{
+        /* Gelişmiş Ayarlar grupları ve Ayarlar sayfaları aynı kart: çökük zemin, 1 px kenar, 10 px köşe */
+        QFrame#adv_card, QFrame#settings_card {{
             background-color: {p['sunken']};
             border: 1px solid {p['border']};
             border-radius: 10px;
         }}
-        QFrame#adv_card QCheckBox, QFrame#adv_card QSlider {{ background: transparent; }}
+        QFrame#adv_card QCheckBox, QFrame#adv_card QSlider,
+        QFrame#settings_card QCheckBox {{ background: transparent; }}
         QLabel#trim_frame {{
             background-color: {p['sunken']};
             color: {p['text_muted']};

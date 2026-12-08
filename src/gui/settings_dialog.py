@@ -10,10 +10,11 @@ from PyQt6.QtWidgets import (
 from ..core.app_info import VERSION
 from ..utils import startup
 from ..utils.config import Config
-from ..utils.locales import AUTO_LANGUAGE, get_active_language, get_app_name, language_choices, t, create_language_icon
+from ..utils.locales import AUTO_LANGUAGE, get_active_language, language_choices, t, create_language_icon
 from ..utils.theme_manager import ACCENTS, DEFAULT_ACCENT, accent_label, fit_text_widgets
 from . import icons
 from .chrome_dialog import ChromeDialog
+from .message_box import current_palette
 from .update_check_ui import UpdateCheckAnimator
 
 
@@ -54,20 +55,30 @@ class SettingsDialog(ChromeDialog):
         self.stack = QStackedWidget()
         self.stack.setObjectName("settingsStack")
 
-        def new_page() -> QVBoxLayout:
+        self.page_cards: list[QFrame] = []
+        self.page_headers: list[QLabel] = []
+
+        def new_page(title_key: str) -> QVBoxLayout:
+            """Her sayfa tek karttır: üstte nötr (vurgusuz) 12pt bölüm başlığı = sekmenin adı, altında içerik."""
             page = QWidget()
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(0, 0, 0, 0)
-            page_layout.setSpacing(16)
+            page_layout.setSpacing(0)
+            card = QFrame(page)
+            card.setObjectName("settings_card")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(16, 14, 16, 16)
+            card_layout.setSpacing(16)
+            header = QLabel(t(title_key, self.lang), card)
+            header.setObjectName("section_header")
+            card_layout.addWidget(header)
+            page_layout.addWidget(card)
             self.stack.addWidget(page)
-            return page_layout
+            self.page_cards.append(card)
+            self.page_headers.append(header)
+            return card_layout
 
-        layout = new_page()  # Genel
-
-        # Sürüm yalnızca Güncellemeler bölümünde ("Yüklü sürüm: …"); başlıkta ikinci kez yazılmaz.
-        header = QLabel(get_app_name(self.lang))
-        header.setObjectName("section_header")
-        layout.addWidget(header)
+        layout = new_page("settings_general")
 
         lang_box = QVBoxLayout()
         lang_box.setSpacing(6)
@@ -152,7 +163,7 @@ class SettingsDialog(ChromeDialog):
         layout.addLayout(opts)
         layout.addStretch(1)
 
-        layout = new_page()  # Güncellemeler
+        layout = new_page("updates")
         opts = QVBoxLayout()
         opts.setSpacing(8)
         opts.setContentsMargins(0, 0, 0, 0)
@@ -274,12 +285,24 @@ class SettingsDialog(ChromeDialog):
         except Exception:
             return icons.DEFAULT_ICON_COLOR
 
+    def _ring_color(self) -> str:
+        """Seçili renk noktasının halkası: temanın yazı rengi (beyaz halka açık temada zeminde kayboluyordu)."""
+        try:
+            return str(self.theme.get_palette()["text"])
+        except Exception:
+            return str(current_palette()["text"])
+
+    def _palette_refreshed(self) -> None:
+        if hasattr(self, "_accent_btns"):
+            self._refresh_dots()  # tema canlı değişti: halka yeni yazı rengine geçer
+
     def _style_dot(self, btn: QPushButton, color: str, selected: bool):
-        ring = "#ffffff" if selected else color
+        ring = self._ring_color() if selected else color
         btn.setStyleSheet(
+            # 24 px içerik + 2 px halka = 28 px nokta (QSS'te min/max genişlik içerik kutusudur; 28 yazınca nokta 32 px oluyordu)
             f"QPushButton {{ background-color: {color}; border-radius: 14px; "
-            f"border: 2px solid {ring}; padding: 0px; min-width: 28px; max-width: 28px; "
-            f"min-height: 28px; max-height: 28px; }}"
+            f"border: 2px solid {ring}; padding: 0px; min-width: 24px; max-width: 24px; "
+            f"min-height: 24px; max-height: 24px; }}"
         )
 
     def _accent_key(self) -> str:
@@ -300,6 +323,7 @@ class SettingsDialog(ChromeDialog):
     def _preview(self):
         if self.theme:
             self.theme.apply_from_setting(self._theme_key(), self._accent_key())
+            self._refresh_dots()  # halka rengi temaya bağlı
 
     def _preview_theme(self, *_):
         self._preview()

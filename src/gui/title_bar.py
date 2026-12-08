@@ -1,9 +1,9 @@
-"""Frameless pencere başlığı — TransferTCP ölçüleri (38 px)."""
+"""Frameless pencere başlığı — 38 px; pencere düğmeleri ortak ölçüde (34x28, 16 px çizim glif, 6 px köşe)."""
 
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QFontMetricsF, QIcon, QPainter, QPainterPath, QPalette
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPalette
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
 from ..core.app_info import APP_NAME, VERSION
@@ -38,21 +38,17 @@ def _globe_icon(color_hex: str = icons.DEFAULT_ICON_COLOR, size: int = 20) -> QI
     return icons.globe_icon(color_hex, size)
 
 
-def _chrome_font(size: int) -> QFont:
-    font = QFont("Segoe UI")
-    font.setPointSize(size)
-    font.setWeight(QFont.Weight.Light)
-    return font
-
-
 class GlyphButton(QPushButton):
-    """Metinsiz pencere düğmesi: arka planı (hover/basılı) temanın QSS'i çizer, glifi `icons.paint_window_glyph`
-    (32'lik ızgara, vektör) doğrudan üstüne çizer; böylece her ölçekte keskin kalır."""
+    """Metinsiz pencere düğmesi (34x28): arka planı (hover/basılı) temanın QSS'i çizer, glifi `icons.paint_window_glyph`
+    (32'lik ızgara, vektör, 16 px) doğrudan üstüne çizer; böylece her ölçekte keskin kalır. `set_hot_ink`: fare
+    üzerindeyken/basılıyken kullanılacak renk (kapat düğmesi kırmızı zeminde beyaz çizilir)."""
 
     def __init__(self, glyph: str, parent: QWidget | None = None):
         super().__init__("", parent)
         self._glyph = glyph
         self._ink: str | None = None
+        self._hot_ink: str | None = None
+        self.setFixedSize(*icons.WINDOW_BUTTON_SIZE)
 
     @property
     def glyph(self) -> str:
@@ -72,20 +68,21 @@ class GlyphButton(QPushButton):
         self._ink = color or None
         self.update()
 
+    def set_hot_ink(self, color: str | None) -> None:
+        self._hot_ink = color or None
+        self.update()
+
+    def current_ink(self) -> QColor:
+        """O an çizilecek renk: fare üzerindeyse/basılıysa ve bir "sıcak" renk verildiyse o, değilse `ink()`."""
+        if self._hot_ink and self.isEnabled() and (self.underMouse() or self.isDown()):
+            return QColor(self._hot_ink)
+        return self.ink()
+
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         painter = QPainter(self)
-        icons.paint_centered_window_glyph(painter, QRectF(self.rect()), self._glyph, self.ink(),
-                                          center_y=self._text_axis_y())
+        icons.paint_centered_window_glyph(painter, QRectF(self.rect()), self._glyph, self.current_ink())
         painter.end()
-
-    def _text_axis_y(self) -> float:
-        """Yandaki "−" metin glifinin dikey ortası (aynı yazı tipi ve ortalama): glif onunla aynı hizada durur."""
-        metrics = QFontMetricsF(self.font())
-        top = (self.height() - metrics.height()) / 2.0
-        ink = QPainterPath()
-        ink.addText(0.0, 0.0, self.font(), "−")  # tightBoundingRect bazı platformlarda satır kutusunu verir
-        return top + metrics.ascent() + ink.boundingRect().center().y()
 
 
 class TitleBar(QFrame):
@@ -258,20 +255,23 @@ class TitleBar(QFrame):
         self.update_btn = GlyphButton("update")
         self.update_btn.setObjectName("title_update_btn")
         self.update_btn.setVisible(False)
-        self.min_btn = QPushButton("−")
+        self.min_btn = GlyphButton("minimize")
+        self.min_btn.setObjectName("title_min_btn")
         self.max_btn = GlyphButton("maximize")
         self.max_btn.setObjectName("title_max_btn")
-        self.close_btn = QPushButton("×")
+        self.close_btn = GlyphButton("close")
+        self.close_btn.setObjectName("title_close_btn")
+        self.close_btn.set_hot_ink("#ffffff")  # üzerine gelince kırmızı zemin (QSS) + beyaz çarpı
         self.retranslate("tr")
 
-        for btn, cls, signal, pt in (
-            (self.update_btn, "title-button", self.update_clicked, 13),
-            (self.min_btn, "title-button", self.minimize_clicked, 13),
-            (self.max_btn, "title-button", self.maximize_clicked, 13),
-            (self.close_btn, "title-button-close", self.close_clicked, 16),
+        # Dört düğme de aynı ölçü (34x28, 6 px köşe) ve çizim glif (16 px): Lumina ile ortak pencere düğmesi.
+        for btn, cls, signal in (
+            (self.update_btn, "title-button", self.update_clicked),
+            (self.min_btn, "title-button", self.minimize_clicked),
+            (self.max_btn, "title-button", self.maximize_clicked),
+            (self.close_btn, "title-button-close", self.close_clicked),
         ):
-            btn.setFont(_chrome_font(pt))
-            btn.setFixedSize(28, 24)
+            btn.setFixedSize(*icons.WINDOW_BUTTON_SIZE)
             btn.setProperty("class", cls)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
@@ -325,7 +325,8 @@ class TitleBar(QFrame):
             self.color_btn.setIcon(_color_swatch_icon(spec["accent"]))
         if palette and palette.get("text"):
             self._ink_color = str(palette["text"])
-        self.max_btn.set_ink(self._ink_color)       # − ve × ile aynı metin rengi
+        for btn in (self.min_btn, self.max_btn, self.close_btn):
+            btn.set_ink(self._ink_color)            # pencere düğmeleri: metin rengi
         self.update_btn.set_ink(color)              # ↑ vurgu renginde: yeni bir şey var
 
     def _balance_title_bar(self):
@@ -392,7 +393,9 @@ class TitleBar(QFrame):
                 act.setText(label)
                 act.setIcon(create_language_icon(code))
         self.min_btn.setToolTip(t("minimize", lang))
+        self.min_btn.setAccessibleName(t("minimize", lang))
         self.close_btn.setToolTip(t("close_tooltip", lang))
+        self.close_btn.setAccessibleName(t("close_tooltip", lang))
         self._refresh_max_button()
         self._refresh_update_button()
 

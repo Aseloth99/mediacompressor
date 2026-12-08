@@ -33,7 +33,9 @@ from ..utils.helpers import (
 )
 from ..utils.locales import AUTO_LANGUAGE, get_active_language, get_app_name, install_qt_translations, t
 from ..utils.logger import log_error, log_info
-from ..utils.theme_manager import DEFAULT_ACCENT, ThemeManager, fit_text_widgets
+from ..utils.theme_manager import (
+    ACCENTS, DEFAULT_ACCENT, ThemeManager, active_accent, combo_arrow_qss, fit_text_widgets,
+)
 from ..utils import self_update, taskbar
 from ..utils.window_geometry import fit_to_screens, parse_saved
 from ..utils.update_installer import normalize_checksum, should_install_pending, should_show_pending_update
@@ -51,6 +53,7 @@ from .title_bar import TitleBar
 from .trim_dialog import TrimDialog
 from .tray import TrayIcon
 from .res_combo import find_res, mark_original, res_value, select_res
+from .update_check_ui import configure as configure_update_check_ui
 from .update_dialog import UpdateDialog
 from .smooth_progress import SmoothProgressBar
 from .toast import Toast
@@ -236,7 +239,11 @@ class MainWindow(QMainWindow):
             palette_provider=lambda: self.theme.get_palette(),
             app_icon_provider=lambda: self.windowIcon(),
             lang_provider=lambda: self.lang,
+            combo_arrow_provider=combo_arrow_qss,  # girdi kutusundaki açılır ok uygulamanın ortak oku olsun
         )
+        # Ayarlar'daki "yeni sürüm" satırı sabit mavi değil, seçili vurgunun zeminde okunur tonunda
+        # (koyu temada vurgunun kendisi, açık temada koyu tonu).
+        configure_update_check_ui(accent_text_provider=self._update_accent_text)
         self.notifier = Notifier(
             APP_ID,
             tray_provider=lambda: self.tray,
@@ -2006,8 +2013,13 @@ class MainWindow(QMainWindow):
             return
         body = f"{summary}\n{saved_text}" if saved_text else summary
         # Ayar (show_notifications) Notifier'ın enabled_provider'ında gözetilir; tek yol Qt'nin tepsi bildirimi (+ macOS/Linux yedekleri)
-        shown = self.notifier.notify(get_app_name(self.lang), body)
+        # Bildirim başlığı olayın adıdır (uygulama adını işletim sistemi zaten gösterir).
+        shown = self.notifier.notify(t("notify_job_stopped" if cancelled else "notify_job_done", self.lang), body)
         self._notification_click = ("open_output", output, time.time()) if shown else None
+
+    def _update_accent_text(self, dark: bool) -> str:
+        spec = ACCENTS.get(active_accent()) or ACCENTS[DEFAULT_ACCENT]  # Ayarlar'daki canlı önizlemeyi de izler
+        return spec["accent"] if dark else spec["accent2"]
 
     def _open_finished_output(self) -> None:
         output = getattr(self, "_finished_output", None)
@@ -2149,6 +2161,11 @@ class MainWindow(QMainWindow):
     def _begin_silent_update(self, payload, mandatory: bool):
         """Pencere açmadan indir + kur: zorunlu güncelleme ve "otomatik kur". Hata olursa tepsi balonu (pill/satır kalır)."""
         version, url, _notes, _mandatory, size, checksum = payload
+        if normalize_checksum(checksum) is None:
+            # Doğrulanamayan paket kimse görmeden kurulmaz; ZORUNLU güncelleme de öyle (sunucu SHA-256 vermediyse
+            # yalnızca kullanıcının açtığı güncelleme penceresinden kurulabilir: başlıktaki düğme ve tepsi satırı durur).
+            log_info(f"Güncelleme {version} sağlama toplamı içermiyor: sessizce kurulmayacak (zorunlu: {bool(mandatory)})")
+            return
         self._upd = (url, size, checksum)
         self._upd_mandatory = bool(mandatory)
         self._start_download()
@@ -2158,7 +2175,7 @@ class MainWindow(QMainWindow):
         log_info(f"Sessiz güncelleme başarısız: {err}")
         if self.tray:
             self._notification_click = None
-            self.tray.notify(get_app_name(self.lang), t("update_auto_failed", self.lang))
+            self.tray.notify(t("notify_update_failed", self.lang), t("update_auto_failed", self.lang))
 
     # ------------------------------------------------------------------ güncelleme penceresi
     def _show_update_dialog(self, version, url, notes, mandatory, size, checksum):
@@ -2323,10 +2340,9 @@ class MainWindow(QMainWindow):
         """Güncellemeden sonra yeni sürüm açıldı (`--updated <eski>`): "vX sürümüne güncellendi" bildirimi."""
         if not self.config.get("show_notifications", True) or (old_version and old_version == VERSION):
             return
-        title = get_app_name(self.lang)
-        text = t("update_installed_toast", self.lang).format(app=title, version=VERSION)
+        text = t("update_installed_toast", self.lang).format(app=get_app_name(self.lang), version=VERSION)
         self._notification_click = None
-        self.notifier.notify(title, text)
+        self.notifier.notify(t("notify_update_installed", self.lang), text)
 
     def _bring_to_front(self):
         self.show_restored()

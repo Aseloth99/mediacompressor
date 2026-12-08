@@ -54,6 +54,31 @@ class UrlValidationTests(unittest.TestCase):
                     "https://macik.com.tr/Pages/AppDownload?slug=mediacompressor&file=MediaCompressor.exe"):
             self.assertTrue(validate_download_url(url)[0], url)
 
+    def test_rejects_credentials_and_unexpected_ports_like_the_other_apps(self) -> None:
+        for url in (
+            "https://kullanici@macik.com.tr/app.zip",          # kimlik bilgisi (sunucu dogru olsa da)
+            "https://ad:parola@macik.com.tr/app.zip",
+            "https://macik.com.tr:8443/app.zip",                # 443 disi port
+            "https://cdn.macik.com.tr:444/app.zip",
+            "https://macik.com.tr:abc/app.zip",                 # bozuk port
+        ):
+            ok, reason = validate_download_url(url)
+            self.assertFalse(ok, url)
+            self.assertTrue(reason)
+        self.assertTrue(validate_download_url("https://macik.com.tr:443/app.zip")[0])
+        self.assertTrue(validate_download_url("https://macik.com.tr./app.zip")[0], "sondaki nokta ayni sunucudur")
+
+    def test_localhost_is_trusted_only_when_running_from_source(self) -> None:
+        local = ("http://localhost:8000/x.zip", "https://127.0.0.1:8443/x.zip", "http://127.0.0.1/x.zip", "http://[::1]:9/x")
+        for url in local:
+            self.assertTrue(validate_download_url(url)[0], url)
+        self.assertTrue(update_installer.is_local_dev_host("LOCALHOST"))
+        with mock.patch.object(sys, "frozen", True, create=True):
+            for url in local:
+                self.assertFalse(validate_download_url(url)[0], url)
+            self.assertFalse(update_installer.is_local_dev_host("localhost"))
+            self.assertTrue(validate_download_url("https://macik.com.tr/app.zip")[0])
+
     def test_rejects_plain_http_foreign_hosts_and_lookalikes(self) -> None:
         for url in (
             "http://macik.com.tr/app.zip",              # https degil
@@ -110,7 +135,7 @@ class DownloadTests(TempDirTestCase):
 
     def _download(self, url=None, checksum=GOOD_SHA, response=None):
         response = response or FakeResponse(PAYLOAD, url or self.URL)
-        with mock.patch.object(update_installer.urllib.request, "urlopen", return_value=response) as urlopen:
+        with mock.patch.object(update_installer, "_open_download", return_value=response) as urlopen:
             result = self.installer.download_update(url or self.URL, len(PAYLOAD), checksum)
         return result, urlopen
 
@@ -169,6 +194,63 @@ class DownloadTests(TempDirTestCase):
         self.assertFalse(ok)
         self.assertEqual(self.listing(self.tmp), [])
 
+    def test_redirect_to_an_untrusted_host_is_refused_before_it_is_followed(self) -> None:
+        handler = update_installer._SafeRedirectHandler()
+        request = urllib.request.Request(self.URL)
+        for target in ("https://evil.example.com/Medya.zip", "http://macik.com.tr/Medya.zip",
+                       "https://macik.com.tr:8443/Medya.zip", "https://x@macik.com.tr/Medya.zip"):
+            with self.assertRaises(update_installer.UnsafeRedirect, msg=target):
+                handler.redirect_request(request, None, 302, "Found", {}, target)
+        followed = handler.redirect_request(request, None, 302, "Found", {}, "https://cdn.macik.com.tr/Medya.zip")
+        self.assertEqual(followed.full_url, "https://cdn.macik.com.tr/Medya.zip")
+
+    def test_the_download_goes_through_the_redirect_checking_opener(self) -> None:
+        with mock.patch.object(update_installer.urllib.request, "build_opener") as build:
+            update_installer._open_download("istek", 30, None)
+        self.assertIs(build.call_args.args[0], update_installer._SafeRedirectHandler)
+        build.return_value.open.assert_called_once_with("istek", timeout=30)
+
+    def test_a_refused_redirect_gets_the_redirect_text_and_leaves_nothing(self) -> None:
+        error = update_installer.UnsafeRedirect("Yönlendirme reddedildi")
+        with mock.patch.object(update_installer, "_open_download", side_effect=error):
+            self.assertFalse(self.installer.download_update(self.URL, len(PAYLOAD), GOOD_SHA))
+        self.assertIn("yönlendirdi", self.failed[-1])
+        self.assertEqual(self.listing(self.tmp), [])
+
+    def test_final_address_on_an_untrusted_host_is_refused(self) -> None:
+        ok, _ = self._download(response=FakeResponse(PAYLOAD, "https://evil.example.com/Medya.zip"))
+        self.assertFalse(ok)
+        self.assertEqual(self.done, [])
+        self.assertEqual(self.listing(self.tmp), [])
+
+    def test_oversized_packages_are_refused(self) -> None:
+        limit = update_installer.MAX_UPDATE_BYTES
+        self.assertEqual(limit, self_update.MAX_EXE_BYTES)
+        # bildirilen boyut: aga hic cikilmaz
+        with mock.patch.object(update_installer, "_open_download") as opened:
+            self.assertFalse(self.installer.download_update(self.URL, limit + 1, GOOD_SHA))
+        opened.assert_not_called()
+        # baslik
+        ok, _ = self._download(response=FakeResponse(PAYLOAD, self.URL, announced=limit + 1))
+        self.assertFalse(ok)
+        # akis (baslik yok / yalan): sinir asilinca durur
+        with mock.patch.object(update_installer, "MAX_UPDATE_BYTES", 1000):
+            response = FakeResponse(PAYLOAD, self.URL, announced=0)
+            with mock.patch.object(update_installer, "_open_download", return_value=response):
+                self.assertFalse(self.installer.download_update(self.URL, None, ""))
+        self.assertEqual(self.done, [])
+        self.assertEqual(self.listing(self.tmp), [])
+        self.assertTrue(all("büyük" in text for text in self.failed), self.failed)
+
+    def test_size_must_match_what_the_update_server_announced(self) -> None:
+        with mock.patch.object(update_installer, "_open_download", return_value=FakeResponse(PAYLOAD, self.URL)):
+            self.assertFalse(self.installer.download_update(self.URL, len(PAYLOAD) + 5, GOOD_SHA))
+        self.assertIn("boyutu", self.failed[-1])
+        ok, _ = self._download(checksum="", response=FakeResponse(b"", self.URL))
+        self.assertFalse(ok, "boş dosya kurulmaz")
+        self.assertEqual(self.done, [])
+        self.assertEqual(self.listing(self.tmp), [])
+
     def test_cancel_leaves_nothing_behind(self) -> None:
         response = FakeResponse(PAYLOAD, self.URL, chunk=100)
         original_read = response.read
@@ -223,7 +305,7 @@ class DownloadTests(TempDirTestCase):
         self.assertEqual(self.listing(self.tmp), [PACKAGE_NAME])
 
     def _run_with(self, installer, response):
-        with mock.patch.object(update_installer.urllib.request, "urlopen", return_value=response):
+        with mock.patch.object(update_installer, "_open_download", return_value=response):
             return installer.download_update(self.URL, len(PAYLOAD), GOOD_SHA)
 
     def _download_with(self, installer, response):
@@ -242,15 +324,15 @@ class DownloadTests(TempDirTestCase):
 
     def test_network_failures_get_friendly_localized_texts(self) -> None:
         self.installer.lang = "en"
-        with mock.patch.object(update_installer.urllib.request, "urlopen", side_effect=urllib.error.URLError("getaddrinfo failed")):
+        with mock.patch.object(update_installer, "_open_download", side_effect=urllib.error.URLError("getaddrinfo failed")):
             self.assertFalse(self.installer.download_update(self.URL, 10, GOOD_SHA))
         self.assertIn("internet connection", self.failed[-1])
         error = urllib.error.HTTPError(self.URL, 404, "Not Found", None, None)
-        with mock.patch.object(update_installer.urllib.request, "urlopen", side_effect=error):
+        with mock.patch.object(update_installer, "_open_download", side_effect=error):
             self.assertFalse(self.installer.download_update(self.URL, 10, GOOD_SHA))
         self.assertIn("HTTP 404", self.failed[-1])
         self.installer.lang = "tr"
-        with mock.patch.object(update_installer.urllib.request, "urlopen", side_effect=TimeoutError("timed out")):
+        with mock.patch.object(update_installer, "_open_download", side_effect=TimeoutError("timed out")):
             self.assertFalse(self.installer.download_update(self.URL, 10, GOOD_SHA))
         self.assertIn("bağlanılamadı", self.failed[-1])
         self.assertEqual(self.listing(self.tmp), [])
@@ -646,6 +728,38 @@ class MainWindowUpdateFlowTests(unittest.TestCase):
         window._begin_silent_update.assert_called_once_with(payload, mandatory=True)
         self.assertEqual(window._pending_update, payload, "indirme başarısız olursa pill/tepsi satırı çalışmaya devam eder")
 
+    def test_silent_update_without_a_sha256_is_never_installed_even_when_mandatory(self) -> None:
+        from src.gui import main_window
+
+        for checksum in ("", None, "   ", "abc123", "sha256:"):
+            for mandatory in (True, False):
+                window = self._window()
+                payload = ("9.9.9", "https://macik.com.tr/u.zip", "", mandatory, 10, checksum)
+                main_window.MainWindow._begin_silent_update(window, payload, mandatory=mandatory)
+                window._start_download.assert_not_called()
+                window.installer.download_update.assert_not_called()
+
+    def test_silent_update_with_a_sha256_is_downloaded(self) -> None:
+        from src.gui import main_window
+
+        window = self._window()
+        payload = ("9.9.9", "https://macik.com.tr/u.zip", "", True, 10, GOOD_SHA)
+        main_window.MainWindow._begin_silent_update(window, payload, mandatory=True)
+        window._start_download.assert_called_once_with()
+        self.assertEqual(window._upd, ("https://macik.com.tr/u.zip", 10, GOOD_SHA))
+        self.assertTrue(window._upd_mandatory)
+
+    def test_mandatory_update_without_a_sha256_stays_offered_on_the_button(self) -> None:
+        from src.gui import main_window
+
+        window = self._window()
+        window._begin_silent_update = lambda payload, mandatory: main_window.MainWindow._begin_silent_update(
+            window, payload, mandatory)
+        main_window.MainWindow._on_update_available(window, "9.9.9", "https://macik.com.tr/u.zip", "", True, 10, "")
+        window._start_download.assert_not_called()
+        self.assertEqual(window._pending_update[0], "9.9.9", "düğme / tepsi satırı elle kurmak için durur")
+        window._sync_update_indicators.assert_called()
+
     def test_optional_update_is_not_started_after_cancel(self) -> None:
         payload = ("9.9.9", "https://macik.com.tr/u.zip", "", False, 10, GOOD_SHA)
         window = self._window(_pending_update=payload)
@@ -846,7 +960,7 @@ class UpdateCheckerTests(unittest.TestCase):
             skipped.assert_not_called()
             with mock.patch.object(sys, "frozen", True, create=True):
                 self.assertEqual(checker._skipped_version(), "9.9.9")
-            skipped.assert_called_once_with(sys.executable)
+            skipped.assert_called_once_with(sys.executable, self_update.keep_dir())
         self.assertTrue(hasattr(UpdateChecker, "_skipped_version"))
 
 

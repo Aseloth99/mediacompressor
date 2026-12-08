@@ -10,6 +10,10 @@ import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":
+    # Offscreen platformun Windows'ta yazi tipi veritabani yok: her harf 12 px'lik kutu olarak olculur/cizilir ve
+    # metin genisligi / sigma testleri yanilir. Gercek glifler icin sistem yazi tipi klasoru gosterilir.
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 
 # Uygulama gunlugu/ayar/veri dizinleri gercek kullanici profiline degil gecici dizine yazsin
 # (logger ve helpers ortam degiskenlerini cagri aninda okur; bu modul src'den once import edilir).
@@ -30,6 +34,57 @@ def _cleanup_sandbox() -> None:
 
 
 atexit.register(_cleanup_sandbox)
+
+
+# --------------------------------------------------------------------------- gercek kayit defteri korumasi
+
+REGISTRY_WRITE_ATTEMPTS: list = []
+
+
+def _install_registry_guard() -> None:
+    """Hicbir test GERCEK kayit defterine (HKCU Run dahil) yazamaz: yazma girisimi AssertionError verir ve
+    `REGISTRY_WRITE_ATTEMPTS` listesine yazilir (uygulama kodu istisnayi yutsa bile iz kalir; pytest'te `conftest.py`
+    boyle bir testi basarisiz sayar).
+
+    Kullanicinin gercek "Acilista Baslat" kaydi bir kardes uygulamanin testi tarafindan sessizce degistirilmisti;
+    bu koruma bunu kokten engeller. Sahte `winreg` modulu enjekte eden testler (test_legacy_migration) etkilenmez:
+    yalnizca gercek modulun yazma islevleri kilitlenir, okuma (tema, MachineGuid) calismaya devam eder.
+    """
+    try:
+        import winreg
+    except ImportError:  # Windows disi
+        return
+    if getattr(winreg, "_mc_test_guard", False):
+        return
+    # yalnizca YAZMA bitleri (KEY_READ'in paylastigi READ_CONTROL 0x20000 biti sayilmaz): SET_VALUE, CREATE_SUB_KEY,
+    # CREATE_LINK, DELETE
+    write_mask = 0x0002 | 0x0004 | 0x0020 | 0x10000
+
+    def refuse(name):
+        def blocked(*args, **kwargs):
+            REGISTRY_WRITE_ATTEMPTS.append((name, args[:2]))
+            raise AssertionError(f"testler gercek kayit defterine yazamaz: winreg.{name}{args[:2]}")
+        return blocked
+
+    for name in ("SetValueEx", "SetValue", "DeleteValue", "DeleteKey", "DeleteKeyEx", "CreateKey", "CreateKeyEx",
+                 "SaveKey", "LoadKey", "FlushKey"):
+        if hasattr(winreg, name):
+            setattr(winreg, name, refuse(name))
+
+    real_open = winreg.OpenKey
+
+    def guarded_open(key, sub_key, reserved=0, access=winreg.KEY_READ):
+        if access & write_mask:
+            REGISTRY_WRITE_ATTEMPTS.append(("OpenKey(write)", (sub_key, access)))
+            raise AssertionError(f"testler gercek kayit defterini yazma erisimiyle acamaz: {sub_key!r}")
+        return real_open(key, sub_key, reserved, access)
+
+    winreg.OpenKey = guarded_open
+    winreg.OpenKeyEx = guarded_open
+    winreg._mc_test_guard = True
+
+
+_install_registry_guard()
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

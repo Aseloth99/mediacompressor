@@ -12,6 +12,8 @@ import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # offscreen platformda yazi tipi veritabani yok: gercek glifler icin (bkz. _support.py)
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from PyQt6.QtCore import QPoint, Qt
@@ -32,7 +34,7 @@ def _dominant(img) -> str:
 
     counts = Counter(_hex(img.pixelColor(x, y)) for x in range(img.width()) for y in range(img.height()))
     counts.pop("#ff00ff", None)
-    return counts.most_common(1)[0][0]
+    return counts.most_common(1)[0][0] if counts else ""  # düz (saydam) düğme: yalnızca zemin kalır
 
 
 class TitleBarThemeTest(unittest.TestCase):

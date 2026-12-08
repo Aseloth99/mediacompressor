@@ -11,6 +11,8 @@ from copy import deepcopy
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # offscreen platformda yazi tipi veritabani yok: gercek glifler icin (bkz. _support.py)
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 sys.path.insert(0, os.path.dirname(__file__))
 from _support import ROOT  # noqa: E402
 
@@ -87,7 +89,8 @@ class UpdateDialogTests(ModalGuard, unittest.TestCase):
     def test_idle_shows_version_size_notes_and_the_two_buttons(self) -> None:
         dialog = self._dialog(size=12_345_678)
         self.assertEqual(dialog.state, UpdateDialog.IDLE)
-        self.assertIn("v1.2.3", dialog.title.text())
+        self.assertEqual(dialog.title.text(), "Medya Sıkıştırıcı Sürüm 1.2.3 Mevcut", "ortak başlık: ünlemsiz, 'Sürüm'den sonra v yok")
+        self.assertEqual(dialog.windowTitle(), "Güncelleme Mevcut")
         self.assertIn("v1.2.3", dialog.version_line.text())
         self.assertIn(f"v{VERSION}", dialog.version_line.text())
         self.assertEqual(dialog.size_line.text(), "İndirme boyutu: 11.8 MB")
@@ -96,6 +99,43 @@ class UpdateDialogTests(ModalGuard, unittest.TestCase):
         self.assertEqual(self._visible(dialog), {"later_btn", "update_btn", "size_line"})
         self.assertIn("Notlar", dialog.notes.toPlainText())
         self.assertTrue(dialog.notes.isReadOnly())
+
+    def test_release_notes_header_sits_right_above_the_notes(self) -> None:
+        dialog = self._dialog()
+        self.assertEqual(dialog.notes_label.text(), "Sürüm Notları")
+        self.assertEqual(dialog.notes_label.objectName(), "section_header")
+        layout = dialog.body_host.layout()
+        self.assertEqual(layout.indexOf(dialog.notes_label) + 1, layout.indexOf(dialog.notes))
+        self.assertTrue(dialog.notes_label.isVisible())
+        english = self._dialog(lang="en")
+        self.assertEqual(english.notes_label.text(), "Release Notes")
+        self.assertEqual(english.title.text(), "Media Compressor Version 1.2.3 Available")
+        prefixed = UpdateDialog("v1.2.3", "", False, None, lang="tr")
+        self.addCleanup(lambda d=prefixed: destroy(d))
+        self.assertEqual(prefixed.title.text(), "Medya Sıkıştırıcı Sürüm 1.2.3 Mevcut")
+
+    def test_primary_button_is_rightmost_and_cancel_or_later_sit_left_of_it(self) -> None:
+        """Tek şablon: boşluk · İptal / Daha Sonra / Kapat · birincil. Hiçbir durumda birincilin sağında düğme yoktur."""
+        dialog = self._dialog()
+        buttons = None
+        for i in range(dialog.body_host.layout().count()):
+            item = dialog.body_host.layout().itemAt(i).layout()
+            if item is not None and item.indexOf(dialog.update_btn) >= 0:
+                buttons = item
+        self.assertIsNotNone(buttons)
+        order = [buttons.itemAt(i).widget() for i in range(buttons.count())]
+        self.assertIsNone(order[0], "önce esnek boşluk: düğmeler sağa yaslı")
+        self.assertEqual(order[1:], [dialog.cancel_btn, dialog.later_btn, dialog.close_btn, dialog.update_btn])
+        self.app.processEvents()
+        self.assertLess(dialog.later_btn.geometry().right(), dialog.update_btn.geometry().left())
+        dialog.update_btn.click()  # indirme: yalnızca İptal, o da sağda (eskiden en soldaydı)
+        self.app.processEvents()
+        self.assertTrue(dialog.cancel_btn.isVisible())
+        self.assertGreater(dialog.cancel_btn.geometry().center().x(), dialog.body_host.width() // 2)
+        dialog.show_error("x")  # hata: Daha Sonra · Tekrar Dene
+        self.app.processEvents()
+        self.assertEqual(dialog.update_btn.text(), "Tekrar Dene")
+        self.assertLess(dialog.later_btn.geometry().right(), dialog.update_btn.geometry().left())
 
     def test_size_line_is_hidden_when_the_size_is_unknown(self) -> None:
         for size in (0, None, "bilinmiyor", -5):
@@ -271,21 +311,21 @@ class TrayUpdateRowTests(unittest.TestCase):
         self.addCleanup(lambda: destroy(tray, tray.menu))
         return window, tray
 
-    def test_update_row_is_first_bold_with_an_icon_and_a_separator_below(self) -> None:
+    def test_update_row_is_first_bold_with_an_icon_and_no_separator(self) -> None:
         _window, tray = self._tray("1.2.3")
         actions = tray.menu.actions()
         self.assertIs(actions[0], tray.update_action)
-        self.assertTrue(actions[1].isSeparator())
-        self.assertIs(actions[1], tray.update_separator)
+        self.assertIs(actions[1], tray.show_action, "tepsi menüsünde ayırıcı yok")
+        self.assertFalse(any(a.isSeparator() for a in actions))
+        self.assertFalse(hasattr(tray, "update_separator"))
         self.assertEqual(tray.update_action.text(), "Güncelle · v1.2.3")
         self.assertTrue(tray.update_action.font().bold())
         self.assertFalse(tray.update_action.icon().isNull())
-        self.assertTrue(tray.update_action.isVisible() and tray.update_separator.isVisible())
+        self.assertTrue(tray.update_action.isVisible())
 
     def test_row_is_visible_only_while_an_update_is_pending(self) -> None:
         window, tray = self._tray("")
         self.assertFalse(tray.update_action.isVisible())
-        self.assertFalse(tray.update_separator.isVisible(), "ayırıcı da gizlenir (menü ayırıcıyla başlamasın)")
         tray.set_update_available(True, "2.0.0")
         self.assertTrue(tray.update_action.isVisible())
         self.assertEqual(tray.update_action.text(), "Güncelle · v2.0.0")
@@ -809,8 +849,8 @@ class SettingsCheckResultTests(ModalGuard, unittest.TestCase):
                         lambda: checker._on_worker_server_error(503), checker._on_worker_bad_reply):
             dialog.update_status.setText("")
             trigger()
-            self.assertIn("Kontrol edilemedi", dialog.update_status.text())
-            self.assertNotIn("Güncel", dialog.update_status.text())
+            self.assertIn("Güncelleme kontrol edilemedi", dialog.update_status.text())
+            self.assertNotIn("Güncel ·", dialog.update_status.text())
 
     def test_a_successful_check_still_says_up_to_date_or_new_version(self) -> None:
         checker = self._checker()
@@ -847,6 +887,12 @@ class StartupWiringTests(unittest.TestCase):
     def test_health_is_confirmed_after_a_minute_and_on_clean_exit(self) -> None:
         self.assertIn("HEALTHY_AFTER_SECONDS * 1000", self.source)
         self.assertIn("confirm_healthy", self.source)
+        # önceki sürüm exe'nin yanında değil %LOCALAPPDATA%\\MediaCompressor\\update içinde bekler; silinemeyen dosya
+        # dakikada bir, en çok 30 kez yeniden denenir
+        self.assertIn("self_update.startup_guard(sys.executable, VERSION, self_update.keep_dir())", self.source)
+        self.assertIn("self_update.confirm_healthy(exe_path, self_update.keep_dir())", self.source)
+        self.assertIn("def _confirm_healthy(tries_left: int = 30):", self.source)
+        self.assertIn("QTimer.singleShot(60_000, lambda: _confirm_healthy(tries_left - 1))", self.source)
         self.assertIn("aboutToQuit", self.source)
         self.assertIn(">= 10", self.source)
         # kendini güncelleyip çıkan süreç sağlıklı saymaz: `.old` yeni sürümün denemesine aittir

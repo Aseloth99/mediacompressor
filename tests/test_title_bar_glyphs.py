@@ -8,6 +8,8 @@ from copy import deepcopy
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.name == "nt":  # offscreen platformda yazi tipi veritabani yok: gercek glifler icin (bkz. _support.py)
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 
 from _support import ROOT  # noqa: E402,F401
 
@@ -78,6 +80,29 @@ class GlyphDrawingTests(_Base):
         self.assertGreater(_ink(img, 48, 20), 150, "arka karenin görünen sağ kenarı")
         self.assertEqual(_ink(img, 23, 36), 0, "arka karenin sol kenarı ön karenin içinde çizilmez")
         self.assertEqual(_ink(img, 34, 40), 0, "arka karenin alt kenarı ön karenin içinde çizilmez")
+
+    def test_minimize_is_one_horizontal_line(self) -> None:
+        img = _glyph_image("minimize")
+        self.assertGreater(_ink(img, 32, 33), 150, "çizgi 16.5 birimde")
+        self.assertGreater(_ink(img, 20, 33), 150)
+        self.assertGreater(_ink(img, 44, 33), 150)
+        self.assertEqual(_ink(img, 32, 24), 0, "üstü boş")
+        self.assertEqual(_ink(img, 32, 42), 0, "altı boş")
+        self.assertEqual(_ink(img, 10, 33), 0, "9 birimden önce başlamaz")
+
+    def test_close_is_a_drawn_cross(self) -> None:
+        img = _glyph_image("close")
+        self.assertGreater(_ink(img, 32, 32), 150, "ortada kesişir")
+        for x, y in ((22, 22), (42, 42), (42, 22), (22, 42)):
+            self.assertGreater(_ink(img, x, y), 150, (x, y))
+        self.assertEqual(_ink(img, 32, 20), 0, "kollar arası boş")
+        self.assertEqual(_ink(img, 20, 32), 0)
+
+    def test_every_window_glyph_is_drawn_not_typed(self) -> None:
+        self.assertEqual(icons.WINDOW_GLYPHS, ("minimize", "maximize", "restore", "close", "update"))
+        for kind in icons.WINDOW_GLYPHS:
+            img = _glyph_image(kind)
+            self.assertTrue(any(_ink(img, x, y) for x in range(0, 64, 2) for y in range(0, 64, 2)), kind)
 
     def test_update_arrow_points_up(self) -> None:
         img = _glyph_image("update")
@@ -154,6 +179,88 @@ class MaximizeButtonTests(_Base):
             _settle()
         self.assertEqual(bar.max_btn.glyph, "maximize")
         self.assertEqual(bar.max_btn.toolTip(), locales.t("maximize", win.lang))
+
+
+class WindowButtonMetricsTests(_Base):
+    """Pencere düğmeleri ortak ölçüde (Lumina ile aynı): 34x28, 16 px çizim glif, 6 px köşe; metin glifi yok."""
+
+    def _bar(self, setting: str = "dark") -> TitleBar:
+        theme = ThemeManager(self.app)
+        theme.apply_from_setting(setting, "cyan")
+        bar = TitleBar()
+        self.addCleanup(bar.deleteLater)
+        bar.apply_palette(theme.get_palette())
+        bar.set_update_available("1.2.3")
+        bar.resize(1000, 38)
+        bar.show()
+        _settle()
+        return bar
+
+    def test_constants(self) -> None:
+        self.assertEqual(icons.WINDOW_BUTTON_SIZE, (34, 28))
+        self.assertEqual(icons.WINDOW_GLYPH_PX, 16)
+        self.assertEqual(icons.WINDOW_BUTTON_RADIUS, 6)
+
+    def test_all_four_buttons_are_34x28_drawn_glyphs(self) -> None:
+        from src.gui.title_bar import GlyphButton
+
+        for setting in ("dark", "light"):
+            bar = self._bar(setting)
+            expected = {"update_btn": "update", "min_btn": "minimize", "max_btn": "maximize", "close_btn": "close"}
+            for name, glyph in expected.items():
+                btn = getattr(bar, name)
+                self.assertIsInstance(btn, GlyphButton, name)
+                self.assertEqual((btn.width(), btn.height()), (34, 28), (setting, name))
+                self.assertEqual(btn.text(), "", name)
+                self.assertTrue(btn.icon().isNull(), name)
+                self.assertEqual(btn.glyph, glyph)
+            self.assertLessEqual(bar.close_btn.geometry().bottom(), bar.height() - 1)
+            self.assertEqual(bar.min_btn.geometry().center().y(), bar.close_btn.geometry().center().y())
+
+    def test_glyph_is_painted_16_px_in_the_middle_of_the_button(self) -> None:
+        bar = self._bar()
+        calls = []
+        real = icons.paint_window_glyph
+
+        def spy(painter, target, kind, color):
+            calls.append((kind, target.width(), target.height(), target.center().x(), target.center().y()))
+            return real(painter, target, kind, color)
+
+        with mock.patch.object(icons, "paint_window_glyph", side_effect=spy):
+            for btn in (bar.min_btn, bar.max_btn, bar.close_btn, bar.update_btn):
+                btn.grab()
+        self.assertEqual({c[0] for c in calls}, {"minimize", "maximize", "close", "update"})
+        for kind, width, height, cx, cy in calls:
+            self.assertEqual((width, height), (16, 16), kind)
+            self.assertLess(abs(cx - 17), 1.01, kind)  # piksel merkezine oturtma en çok yarım piksel kaydırır
+            self.assertLess(abs(cy - 14), 1.01, kind)
+
+    def test_close_cross_turns_white_on_the_red_hover(self) -> None:
+        bar = self._bar("light")
+        text = QColor(bar._ink_color)
+        self.assertEqual(bar.close_btn.current_ink(), text)
+        with mock.patch.object(bar.close_btn, "underMouse", return_value=True):
+            self.assertEqual(bar.close_btn.current_ink(), QColor("#ffffff"))
+        with mock.patch.object(bar.min_btn, "underMouse", return_value=True):
+            self.assertEqual(bar.min_btn.current_ink(), text, "öbür düğmelerin rengi değişmez")
+
+    def test_tooltips_and_accessible_names(self) -> None:
+        bar = self._bar()
+        bar.retranslate("tr")
+        self.assertEqual((bar.min_btn.toolTip(), bar.close_btn.toolTip()), ("Küçült", "Kapat"))
+        self.assertEqual((bar.min_btn.accessibleName(), bar.close_btn.accessibleName()), ("Küçült", "Kapat"))
+        bar.retranslate("en")
+        self.assertEqual((bar.min_btn.accessibleName(), bar.close_btn.accessibleName()), ("Minimize", "Close"))
+
+    def test_dialog_close_and_maximize_buttons_use_the_same_size(self) -> None:
+        dlg = ChromeDialog(None, resizable=True)
+        self.addCleanup(dlg.deleteLater)
+        dlg.setWindowTitle("Başlık")  # başlık çubuğu yeniden kurulur: ölçü yine uygulanmalı
+        self.assertEqual((dlg._cd_bar.close_btn.width(), dlg._cd_bar.close_btn.height()), (34, 28))
+        self.assertEqual((dlg._cd_max.width(), dlg._cd_max.height()), (34, 28))
+        plain = ChromeDialog(None)
+        self.addCleanup(plain.deleteLater)
+        self.assertEqual((plain._cd_bar.close_btn.width(), plain._cd_bar.close_btn.height()), (34, 28))
 
 
 class UpdateArrowTests(_Base):
