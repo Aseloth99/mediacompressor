@@ -87,6 +87,8 @@ Windows sürümünü **<https://macik.com.tr>** adresinden indirin. Tek bir `.ex
 
 Her [GitHub sürümünde](https://github.com/Aseloth99/mediacompressor/releases/latest) o sürümün etiketindeki kaynaktan derlenmiş bir exe de bulunur. Güncellemelerini resmî sürümle aynı kanaldan alır.
 
+**Katılımsız kurulum:** aynı exe `MediaCompressor-Katılımsız.exe` adıyla kaydedilip (adında "Katılımsız" ya da "Katilimsiz" geçmesi yeter) açılınca programı bu kullanıcıya kurar; soru sormaz, yönetici izni istemez: `%LOCALAPPDATA%\Programs\MediaCompressor` klasörüne kopyalanır, Başlat menüsü ve masaüstü kısayolu ile Ayarlar > Uygulamalar'da bir kaydı olur, oradan kaldırılabilir (ya da `MediaCompressor.exe --kaldir`; sessiz kaldırma için `--sessiz` eklenir). Başka bir adla exe taşınabilir olarak çalışır.
+
 ### Kaynaktan
 
 Python 3.13 gerekir (kodun geliştirildiği ve denendiği sürüm).

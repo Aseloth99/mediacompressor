@@ -1222,9 +1222,12 @@ class SharedLookTests(_Base):
             self.assertGreaterEqual(tm.contrast_ratio(p["toast_text"], p["toast_bg"]), 7.0)
             self.assertGreaterEqual(tm.contrast_ratio(p["toast_accent"], p["toast_bg"]), 3.0)
             self.assertGreaterEqual(tm.contrast_ratio(p["text"], p["raised"]), 7.0, "menü ve ipucu yazısı")
-        # toast temanın tersi: koyu temada açık kutu, açık temada koyu kutu
-        self.assertGreater(QColor(palettes[True]["toast_bg"]).lightness(), 128)
-        self.assertLess(QColor(palettes[False]["toast_bg"]).lightness(), 128)
+        # toast temanın kendi renklerinde: koyu temada koyu (ama pencereden açık) kart, açık temada beyaz kart
+        self.assertLess(QColor(palettes[True]["toast_bg"]).lightness(), 128)
+        self.assertGreater(QColor(palettes[True]["toast_bg"]).lightness(), QColor(palettes[True]["raised"]).lightness())
+        self.assertGreater(QColor(palettes[False]["toast_bg"]).lightness(), 128)
+        for p in palettes.values():
+            self.assertGreaterEqual(tm.contrast_ratio(p["toast_border"], p["raised"]), 1.3, "kart kenarı seçilir")
 
 
 class SharedWiringTests(WindowCase):

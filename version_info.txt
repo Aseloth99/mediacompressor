@@ -7,8 +7,8 @@
 # Yoneticisi'nde uygulama adi olarak bunu gosterir.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 9, 0),
-    prodvers=(1, 0, 9, 0),
+    filevers=(1, 0, 10, 0),
+    prodvers=(1, 0, 10, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -22,12 +22,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'MediaCompressor'),
          StringStruct('FileDescription', 'Media Compressor'),
-         StringStruct('FileVersion', '1.0.9.0'),
+         StringStruct('FileVersion', '1.0.10.0'),
          StringStruct('InternalName', 'MediaCompressor'),
          StringStruct('LegalCopyright', '(c) 2026 MediaCompressor'),
          StringStruct('OriginalFilename', 'MediaCompressor.exe'),
          StringStruct('ProductName', 'Media Compressor'),
-         StringStruct('ProductVersion', '1.0.9.0')])
+         StringStruct('ProductVersion', '1.0.10.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

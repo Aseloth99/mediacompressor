@@ -171,18 +171,27 @@ def _with_accent(base: dict, accent_key: str, dark: bool) -> dict:
     # Durum renkleri (kuyruk tablosu): metin olarak okunabilir tonlar; koyuda parlak, açıkta derin.
     palette["ok_text"] = "#5fcf7f" if dark else "#1b6e36"
     palette["fail_text"] = "#ff7b72" if dark else "#b3261e"
+    # Alttaki durum baloncukları (chip): nötr zemin metnin hafif karışımı; renkli olanlar kendi tonunun açığı
+    palette["chip_bg"] = _mix(base["text"], base["raised"], 0.07 if dark else 0.05)
+    palette["chip_border"] = _mix(base["text"], base["raised"], 0.16 if dark else 0.14)
+    palette["chip_good_border"] = _mix(accent, base["raised"], 0.55)
+    palette["chip_ok_bg"] = _mix(palette["ok_text"], base["raised"], 0.16 if dark else 0.12)
+    palette["chip_ok_border"] = _mix(palette["ok_text"], base["raised"], 0.45)
+    palette["chip_fail_bg"] = _mix(palette["fail_text"], base["raised"], 0.16 if dark else 0.12)
+    palette["chip_fail_border"] = _mix(palette["fail_text"], base["raised"], 0.45)
     # Kaydırma çubuğu tutamacı nötr gri (vurgu yalnızca üzerine gelince): diğer uygulamalarla aynı; her
     # zaman görünen sol panel çubuğu vurgu renginde göze batıyordu.
     palette["scroll"] = _mix(base["text"], base["sunken"], 0.28)
     palette["border_focus"] = accent
     palette["success"] = accent
-    # Toast (pencere içi kısa bildirim) temanın tersi renklerde: kuyruk satırlarının üstünde her iki temada da seçilir.
-    toast_bg = "#ececec" if dark else "#2b2b2b"
-    toast_text = "#1a1a1a" if dark else "#f2f2f2"
+    # Toast (pencere içi kısa bildirim) temanın kendi renklerinde: koyu temada pencereden bir ton açık koyu kart, açık
+    # temada beyaz kart; belirgin kenarıyla kuyruk satırlarının üstünde seçilir (ters renkli kutu açık tema gibi duruyordu).
+    toast_bg = "#383838" if dark else "#ffffff"
+    toast_text = "#f2f2f2" if dark else "#1a1a1a"
     palette["toast_bg"] = toast_bg
     palette["toast_text"] = toast_text
     palette["toast_muted"] = _mix(toast_text, toast_bg, 0.68)
-    palette["toast_border"] = _mix(toast_text, toast_bg, 0.14)
+    palette["toast_border"] = _mix(toast_text, toast_bg, 0.20)
     palette["toast_hover"] = _mix(toast_text, toast_bg, 0.10)
     palette["toast_accent"] = readable_on(accent, toast_bg)
     return palette
@@ -920,7 +929,7 @@ def _build(p: dict) -> str:
             color: {p['accent_text']};
             font-weight: 600;
         }}
-        /* pencere içi toast: temanın tersi renkler (koyu temada açık kutu, açık temada koyu kutu) */
+        /* pencere içi toast: temanın renkleri (koyu temada koyu kart, açık temada beyaz kart) */
         QFrame#toast {{
             background-color: {p['toast_bg']};
             border: 1px solid {p['toast_border']};
@@ -982,6 +991,38 @@ def _build(p: dict) -> str:
             min-height: 0px;
             padding: 0px;
             margin: 0px;
+        }}
+        QLabel[summary="true"] {{
+            font-weight: 650;
+        }}
+        QLabel#stat_chip {{
+            background-color: {p['chip_bg']};
+            border: 1px solid {p['chip_border']};
+            border-radius: 11px;
+            padding: 2px 10px;
+            min-height: 18px;
+            color: {p['text']};
+            font-size: 9pt;
+            font-weight: 600;
+        }}
+        QLabel#stat_chip[kind="good"] {{
+            background-color: {p['accent_soft']};
+            border-color: {p['chip_good_border']};
+            color: {p['accent_text']};
+        }}
+        QLabel#stat_chip[kind="ok"] {{
+            background-color: {p['chip_ok_bg']};
+            border-color: {p['chip_ok_border']};
+            color: {p['ok_text']};
+        }}
+        QLabel#stat_chip[kind="fail"] {{
+            background-color: {p['chip_fail_bg']};
+            border-color: {p['chip_fail_border']};
+            color: {p['fail_text']};
+        }}
+        QLabel#stat_chip[kind="muted"] {{
+            color: {p['text_muted']};
+            font-weight: 500;
         }}
         QLabel#hint_label {{
             color: {p['text_muted']};

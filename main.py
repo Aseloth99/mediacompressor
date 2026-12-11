@@ -61,6 +61,18 @@ def _try_raise_existing() -> bool:
     return False
 
 
+def _tektik():
+    from src.core.app_info import VERSION
+    from src.utils import tektik
+
+    def ui():
+        from src.gui.message_box import MessageBox
+        from src.utils.helpers import resource_path
+        return tektik.qt_ui(MessageBox, "MediaCompressor", resource_path("assets", "icons", "app_icon.png"))
+
+    return tektik.handle(sys.argv, "MediaCompressor", VERSION, "MediaCompressor.App", ui)
+
+
 def main():
     from src.utils.crashlog import install_crash_log
     install_crash_log()
@@ -82,6 +94,10 @@ def main():
     if sys.platform == "win32":
         _dpi()
         _set_app_id()
+    # Katılımsız kurulum: adında "Katılımsız" geçen exe kendini kurup kurulu kopyayı açar; "--kaldir" kurulu kopyayı kaldırır.
+    tektik_code = _tektik()
+    if tektik_code is not None:
+        return tektik_code
 
     from PyQt6.QtCore import Qt, QLockFile, QTimer
     from PyQt6.QtGui import QIcon

@@ -1,8 +1,8 @@
 """Pencere içi kısa bildirim (toast): "2 dosya kuyruktan çıkarıldı  [Geri al]" ya da "Tamamlandı · 2.0 GB kazanıldı".
 
 Ana pencerenin içinde, verilen çapa widget'ının (kuyruk) alt ortasında yüzer; yerleşimde yer kaplamaz. Birkaç saniye
-sonra kendiliğinden solar (fare üstündeyken süre durur). Yeni ileti eskisinin yerini alır. Renkler temanın tersidir
-(koyu temada açık, açık temada koyu kutu): kuyruk satırlarının üstünde her iki temada da seçilir. Stil
+sonra kendiliğinden solar (fare üstündeyken süre durur). Yeni ileti eskisinin yerini alır. Renkler temanın kendisidir
+(koyu temada bir ton açık koyu kart, açık temada beyaz kart); kenarıyla kuyruk satırlarının üstünde seçilir. Stil
 theme_manager'daki `QFrame#toast` kurallarından gelir.
 
 Geri çağrılar (on_action/on_click) bağlı yöntemse zayıf referansla tutulur: toast pencerenin çocuğudur; pencerenin

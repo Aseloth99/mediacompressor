@@ -56,6 +56,7 @@ from .res_combo import find_res, mark_original, res_value, select_res
 from .update_check_ui import configure as configure_update_check_ui
 from .update_dialog import UpdateDialog
 from .smooth_progress import SmoothProgressBar
+from .stat_chips import StatChips
 from .toast import Toast
 from . import anim
 
@@ -205,18 +206,6 @@ def _call_if_present(obj, name: str) -> None:
     fn = getattr(obj, name, None)
     if callable(fn):
         fn()
-
-
-class _AutoHideLabel(QLabel):
-    """A hint line that takes no room while it is empty."""
-
-    def __init__(self, text: str = "", parent=None):
-        super().__init__(text, parent)
-        self.setVisible(bool(text))
-
-    def setText(self, text: str) -> None:
-        super().setText(text)
-        self.setVisible(bool(text))
 
 
 class MainWindow(QMainWindow):
@@ -754,21 +743,29 @@ class MainWindow(QMainWindow):
         self.overall_label = QLabel(t("ready", self.lang))
         self.overall_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         self.overall_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # İş bitince başlığın yanında sonuç baloncukları: "2 başarılı", "1 hatalı" (sıfır olanlar gösterilmez)
+        self.result_chips = StatChips(wrap=False)
         self.overall = SmoothProgressBar()
         self.overall.setObjectName("slim_bar")
         self.overall.setValue(0)
         self.overall.setTextVisible(False)
         self.overall.setFixedHeight(6)
         self.overall.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        prog.addWidget(self.overall_label)
+        self._prog_head = head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(10)
+        head.addWidget(self.overall_label, 1)
+        head.addWidget(self.result_chips, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addStretch(0)
+        prog.addLayout(head)
         prog.addWidget(self.overall)
 
         right_col_l.addWidget(self.prog_box)
         self.prog_box.hide()
 
-        self.stats = _AutoHideLabel("")
-        self.stats.setObjectName("hint_label")
-        self.stats.setContentsMargins(4, 0, 4, 0)  # ilerleme satırlarıyla aynı sol hiza (prog_box kenar boşluğu)
+        # Boyut, kazanılan yer ve süre baloncuklar halinde; kazanılan yer vurgu renginde
+        self.stats = StatChips(classify=self._stat_kind)
+        self.stats.setContentsMargins(4, 2, 4, 0)  # ilerleme satırlarıyla aynı sol hiza (prog_box kenar boşluğu)
         right_col_l.addWidget(self.stats)
 
         self.splitter.addWidget(right_col)
@@ -783,6 +780,25 @@ class MainWindow(QMainWindow):
         self._setup_shortcuts()
         self._apply_round_mask()
         fit_text_widgets(self)
+
+    def _summary_layout(self, on: bool) -> None:
+        """İş bitince başlık metni kadar yer kaplar, sonuç baloncukları hemen yanında durur; iş sürerken ilerleme
+        metni tüm satırı kullanır (dar pencerede kısalabilsin diye boyutu yok sayılır)."""
+        label = self.overall_label
+        label.setSizePolicy(
+            QSizePolicy.Policy.Maximum if on else QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        if label.property("summary") != on:
+            label.setProperty("summary", on)
+            label.style().unpolish(label)
+            label.style().polish(label)
+        head = self._prog_head
+        head.setStretch(0, 0 if on else 1)
+        head.setStretch(2, 1 if on else 0)
+
+    def _stat_kind(self, part: str) -> str:
+        """Alt satırdaki baloncuğun görünümü: kazanılan yer vurgu renginde, gerisi nötr."""
+        return "good" if part.startswith(t("saved", self.lang)) else ""
 
     def _group_card(self, caption_key: str) -> tuple[QFrame, QVBoxLayout]:
         """Sol paneldeki bölüm: başlık + içerik tek bir kabartmalı kutuda (grup olduğu belli olsun)."""
@@ -1659,6 +1675,8 @@ class MainWindow(QMainWindow):
         self.retry_btn.hide()
         self._show_progress(False)
         self.stats.setText("")
+        self.result_chips.set_chips([])
+        self._summary_layout(False)
         self._sync_media_controls(False, False)
         self._update_queue_actions()
         if not self._job_running():
@@ -1831,6 +1849,9 @@ class MainWindow(QMainWindow):
         self._progress_done = 0
         self._progress_total = len(files)
         self.overall_label.setText(t("files_progress", self.lang).format(done=0, total=len(files)))
+        self.result_chips.set_chips([])
+        self._summary_layout(False)
+        self._summary_text = ""
         self._file_ratio = 0.0
         self.stats.setText(t("stats_elapsed", self.lang).format(elapsed=f"0 {t('dur_s', self.lang)}"))
         self.open_when_done.show()
@@ -1940,7 +1961,15 @@ class MainWindow(QMainWindow):
         cancelled = info.get("cancelled")
         ok, skip, fail = info.get("ok", 0), info.get("skip", 0), info.get("fail", 0)
         title = t("summary_cancelled", self.lang) if cancelled else t("summary_completed", self.lang)
-        self.overall_label.setText(t("job_summary", self.lang).format(title=title, ok=ok, skip=skip, fail=fail))
+        # Tam metin bildirimde ve kayıtta; ekranda başlık + baloncuklar ("2 başarılı", "1 hatalı")
+        self._summary_text = t("job_summary", self.lang).format(title=title, ok=ok, skip=skip, fail=fail)
+        self.overall_label.setText(title)
+        self._summary_layout(True)
+        self.result_chips.set_chips(
+            [(t("chip_ok", self.lang).format(n=ok), "ok" if ok else "muted")]
+            + ([(t("chip_skip", self.lang).format(n=skip), "muted")] if skip else [])
+            + ([(t("chip_fail", self.lang).format(n=fail), "fail")] if fail else [])
+        )
         b_in, b_out = info.get("bytes_in", 0), info.get("bytes_out", 0)
         elapsed = info.get("elapsed", 0) or 0
         elapsed_txt = format_duration(elapsed, self.lang) if elapsed else ""
@@ -1999,7 +2028,7 @@ class MainWindow(QMainWindow):
         active = self.isVisible() and self.isActiveWindow()
         if not active:
             QApplication.alert(self)  # görev çubuğu düğmesi yanıp söner
-        summary = self.overall_label.text()
+        summary = getattr(self, "_summary_text", "") or self.overall_label.text()
         saved_text = t("toast_saved", self.lang).format(size=format_bytes(saved)) if saved > 0 else ""
         output = self._effective_output()
         if active:
