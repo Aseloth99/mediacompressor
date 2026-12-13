@@ -74,6 +74,13 @@ def _tektik():
 
 
 def main():
+    # Komut satırı (betikler ve yapay zekâ için): `MediaCompressor.exe --cli <komut>`. Her şeyden ÖNCE çalışır (çökme
+    # günlüğü, çalışma klasörü değişimi, Katılımsız kurulum, güncelleme denemesi, tek kopya kilidi ve QApplication'dan
+    # önce): pencere, tepsi, bildirim, güncelleme denetimi ve Açılışta Başlat yok; program açıkken de çalışır.
+    if len(sys.argv) > 1 and sys.argv[1] == "--cli":
+        from src import cli
+        return cli.main(sys.argv[2:])
+
     from src.utils.crashlog import install_crash_log
     install_crash_log()
 

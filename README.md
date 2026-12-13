@@ -120,7 +120,7 @@ Images work without FFmpeg; videos need it. The FFmpeg builds you download or in
 
 Right-click a queue entry for **Live Preview / Compare**, **Trim…** (videos), **Apply Exception**, **Show in Folder** and **Open File**.
 
-Command line: `MediaCompressor.exe --minimized` (or `py -3.13 main.py --minimized`) starts hidden in the tray. This is what **Start at Login** uses. Starting a second copy brings the running one to the front.
+Command line: `MediaCompressor.exe --minimized` (or `py -3.13 main.py --minimized`) starts hidden in the tray. This is what **Start at Login** uses. Starting a second copy brings the running one to the front. For scripts, see [Command line](#command-line-for-scripts-and-ai).
 
 ### Keyboard shortcuts
 
@@ -147,6 +147,31 @@ Command line: `MediaCompressor.exe --minimized` (or `py -3.13 main.py --minimize
 
 Settings live in `%APPDATA%\MediaCompressor\config.json`; logs and crash reports in `%LOCALAPPDATA%\MediaCompressor\logs`. On macOS and Linux the app uses `~/Library/Application Support` and `~/Library/Logs`, or the XDG folders.
 
+## Command line (for scripts and AI)
+
+`MediaCompressor.exe --cli <command> [options]` runs the same compression engine without opening a window: no tray icon, no notifications, no update check, and the window's saved settings are neither used nor changed. It also works while the window is open. From source: `py -3.13 main.py --cli <command>`.
+
+Every line on stdout is one JSON object: progress lines `{"event":"progress",...}` and, last, exactly one result, `{"ok":true,...}` or `{"ok":false,"error":{"code":"...","message":"..."}}`. Exit codes: `0` success, `1` the job failed, `2` wrong command, option or value. `--result FILE` also writes the result to a JSON file.
+
+| Command | What it does |
+| --- | --- |
+| `compress <file or folder>...` | Compresses photos and videos. Options: `--profile fast\|balanced\|quality`, `--out FOLDER`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders` |
+| `probe <file>` | Duration, codec, resolution, bit rate and size of a file |
+| `profiles` | The exact settings of each profile |
+| `encoders` | The GPU and CPU video encoders that work on this PC |
+| `help [command]` | Every command, option and example, as JSON |
+| `version` | The app version |
+
+```powershell
+PS> $r = .\MediaCompressor.exe --cli compress "D:\Phone" --subfolders --out "D:\Small" | Select-Object -Last 1 | ConvertFrom-Json
+PS> $r.ok, $r.totals.ok, $r.totals.saved_percent
+True
+12
+76.7
+```
+
+Each file in `files` reports its input and output path, sizes, `ratio` (output / input) and, for videos, the encoder used; while it runs, `file_progress` lines carry the percentage and the remaining time. Without `--out`, the output goes to a `compressed` folder on the Desktop, named in the system language (`sıkıştırılmış` on a Turkish system; the window uses its own display language instead); `--out` must not be the folder of a source. A file whose output already exists is skipped, never overwritten, and two inputs never share an output name (the second becomes `a (png).jpg` or `x (2).jpg`). Videos need FFmpeg; photos do not. Non-ASCII characters on stdout are written as `\uXXXX` escapes, so Windows PowerShell 5.1 reads them correctly. In `cmd.exe`, use `start /wait` or pipe the output so the shell waits for the result. To stop a job, end the process or press `Ctrl+C` in the terminal: the half-written file is removed and the result reports `cancelled`.
+
 ## Architecture
 
 ```
@@ -159,6 +184,7 @@ mediacompressor/
 ├── assets/icons/            application icon
 ├── docs/images/             README screenshots
 ├── src/
+│   ├── cli.py               command line (--cli): compress, probe, profiles, encoders
 │   ├── core/                compression engine
 │   │   ├── app_info.py          name, version, update address, folder names
 │   │   ├── ffmpeg_manager.py    find / download (SHA-256 checked) FFmpeg
@@ -166,6 +192,7 @@ mediacompressor/
 │   │   ├── video_compressor.py  FFmpeg command building, progress parsing, GPU to CPU fallback
 │   │   ├── image_compressor.py  Pillow / piexif pipeline (JPEG, PNG, WebP, HEIC, AVIF, JPEG XL)
 │   │   ├── job_manager.py       JobWorker: runs the queue, parallel images, per-file exceptions
+│   │   ├── profiles.py          profile and resolution tables (window and command line)
 │   │   ├── atomic_output.py     temp file + rename writes
 │   │   ├── eta.py               work-weighted remaining-time estimate
 │   │   └── workers.py           background worker base and safe shutdown
@@ -178,6 +205,7 @@ mediacompressor/
 │   │   ├── title_bar.py, chrome_dialog.py, message_box.py   frameless windows and custom message boxes
 │   │   ├── tray.py, notice_bar.py, drop_zone.py, icons.py, path_label.py, res_combo.py
 │   └── utils/               shared helpers
+│       ├── cli_io.py            --cli plumbing: JSON Lines output, argument parsing, console attach
 │       ├── config.py            settings file (atomic save, corrupt file quarantined)
 │       ├── locales.py           Turkish / English strings
 │       ├── theme_manager.py     light / dark themes and accent colors
@@ -192,6 +220,7 @@ flowchart LR
     M[main.py] --> W[MainWindow]
     W --> Q[QueuePanel]
     W -->|settings dict| J[JobWorker]
+    C["cli.py (--cli)"] -->|settings dict| J
     J --> I[ImageCompressor<br/>Pillow]
     J --> V[VideoCompressor]
     V --> G[GpuDetector]
@@ -219,7 +248,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 py -3.13 -X utf8 -m unittest discover -s tests
 ```
 
-The tests never touch your real settings: `tests/_support.py` redirects the profile folders to a temporary directory. A few tests use a real FFmpeg when one is installed and skip otherwise. One Windows-only test opens real windows far off-screen to check message-box layout; set `MB_SKIP_REAL=1` to skip it.
+The tests never touch your real settings: `tests/_support.py` redirects the profile folders to a temporary directory. A few tests use a real FFmpeg when one is installed and skip otherwise. One Windows-only test opens real windows far off-screen to check message-box layout; set `MB_SKIP_REAL=1` to skip it. `tests/test_cli_exe.py` checks a built executable end to end when `MC_CLI_EXE` points to it, and skips otherwise.
 
 ## Platform support
 

@@ -22,6 +22,11 @@ from ..core.ffmpeg_manager import FFmpegManager
 from ..core.gpu_detector import GpuDetector
 from ..core.image_compressor import IMAGE_EXTS
 from ..core.job_manager import JobWorker, collect_files
+# Profiller ve çözünürlük tabloları Qt'siz çekirdekte (komut satırı da kullanır); VIDEO_RES, pencerenin çalışırken
+# eklediği özel değerlerle (ör. "1284px") aynı sözlüktür.
+from ..core.profiles import (
+    IMAGE_RES, PROFILES, VIDEO_RES, parse_image_res as _parse_custom_res, parse_video_res as _parse_video_res,
+)
 from ..core.video_compressor import VIDEO_EXTS, VideoCompressor
 from ..core.workers import DaemonWorker, shutdown_workers
 from ..utils.config import (
@@ -65,63 +70,9 @@ SHUTDOWN_WAIT_MS = 8000
 # Genel ilerleme çubuğunun çözünürlüğü (iş payı binde bir adımlarla; yüzde olarak gösterilir).
 OVERALL_STEPS = 1000
 
-VIDEO_RES = {"720p": 1280, "1080p": 1920, "1440p": 2560, "Orijinal": None}
 # Kalıcı seçimler: profile bağlı olanlar yalnızca "Özel" profilde geri yüklenir (diğer profiller kendi
 # değerlerini kurar); hız, GPU, alt klasör, otomatik resim kalitesi ve ses kaldırma her zaman.
 PROFILE_CHOICE_KEYS = ("codec", "bitrate", "crf", "video_res", "image_res", "audio_bitrate", "image_quality", "fps")
-IMAGE_RES = {"1920px": 1920, "2400px": 2400, "3840px": 3840, "Orijinal": None}
-
-
-def _parse_custom_res(text: str) -> int | None:
-    if text == "Orijinal":
-        return None
-    if text in IMAGE_RES:
-        return IMAGE_RES[text]
-    digits = "".join(c for c in str(text) if c.isdigit())
-    return int(digits) if digits else None
-
-
-def _parse_video_res(text: str) -> int | None:
-    if text == "Orijinal":
-        return None
-    if text in VIDEO_RES:
-        return VIDEO_RES[text]
-    digits = "".join(c for c in str(text) if c.isdigit())
-    return int(digits) if digits else None
-
-PROFILES = {
-    "balanced": {
-        "label": "Dengeli",
-        "codec": "h264",
-        "bitrate": BITRATE_AUTO,
-        "video_res": "1080p",
-        "image_res": "2400px",
-        "image_quality": 80,
-        "crf": 24,
-        "audio": "128k",
-    },
-    "fast": {
-        "label": "Hızlı Paylaşım",
-        "codec": "h264",
-        "bitrate": BITRATE_AUTO,
-        "video_res": "1080p",
-        "image_res": "1920px",
-        "image_quality": 80,
-        "crf": 26,
-        "audio": "128k",
-    },
-    "quality": {
-        "label": "Yüksek Kalite",
-        "codec": "h264",
-        "bitrate": BITRATE_AUTO,
-        "video_res": "Orijinal",
-        "image_res": "3840px",
-        "image_quality": 90,
-        "crf": 20,
-        "audio": "192k",
-    },
-    "custom": {"label": "Özel"},
-}
 
 CODEC_KEYS = [
     ("h264", "codec_h264_desc"),

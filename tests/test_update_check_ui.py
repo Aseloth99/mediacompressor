@@ -39,6 +39,8 @@ class UpdateCheckAnimatorTest(unittest.TestCase):
         self.box.close()
 
     def test_button_keeps_spinning_until_minimum_time_even_if_result_is_instant(self):
+        # Yük altında (paralel test/derleme) 40 ms'lik bekleme 150 ms'yi aşabiliyordu: bu testte payı geniş tut.
+        self.anim.MIN_MS = 800
         self.anim.start("Kontrol ediliyor…")
         self.assertFalse(self.btn.isEnabled())
         self.assertEqual(self.btn.text(), "Kontrol ediliyor…")
@@ -48,7 +50,7 @@ class UpdateCheckAnimatorTest(unittest.TestCase):
         self.assertTrue(self.anim.running, "en az süre dolmadan eski haline dönmemeli")
         self.assertFalse(self.btn.isEnabled())
         self.assertNotIn("Güncel", self.lbl.text())
-        wait(300)
+        wait(1100)
         self.assertFalse(self.anim.running)
         self.assertTrue(self.btn.isEnabled())
         self.assertEqual(self.btn.text(), "Kontrol et")

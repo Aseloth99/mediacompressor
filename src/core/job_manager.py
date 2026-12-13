@@ -39,6 +39,9 @@ _CANCEL_POLL_SECONDS = 0.2
 # PNG saydam değilse JPEG'e, HEIC/HEIF her zaman JPEG'e dönüştürülür.
 JPEG_FALLBACK_EXTS = {".png", ".heic", ".heif"}
 
+# Video çıktısı kaynaktan küçük çıkmadıysa VideoCompressor.compress yöntem etiketine bu eki koyar (kaynak kopyalandı).
+KEPT_ORIGINAL_SUFFIX = " (Orijinal korundu)"
+
 
 def output_candidates(dst: str, ext: str) -> list[str]:
     """Bu kaynak için çıktının yazılmış olabileceği tüm yollar."""
@@ -48,8 +51,8 @@ def output_candidates(dst: str, ext: str) -> list[str]:
     return candidates
 
 
-def output_exists(dst: str, ext: str) -> bool:
-    """Tamamlanmış bir çıktı var mı?
+def existing_output(dst: str, ext: str) -> str | None:
+    """Tamamlanmış çıktının yolu; yoksa None.
 
     Çıktılar atomik yazıldığı için asıl adda bulunan dosya tamdır; yalnızca eski
     sürümlerden kalma 0 baytlık yarım dosyalar "mevcut" sayılmaz.
@@ -57,10 +60,15 @@ def output_exists(dst: str, ext: str) -> bool:
     for candidate in output_candidates(dst, ext):
         try:
             if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
-                return True
+                return candidate
         except OSError:
             continue
-    return False
+    return None
+
+
+def output_exists(dst: str, ext: str) -> bool:
+    """Tamamlanmış bir çıktı var mı? (bkz. ``existing_output``)"""
+    return existing_output(dst, ext) is not None
 
 
 def image_worker_limit() -> int:
@@ -173,7 +181,9 @@ class JobWorker(DaemonWorker):
     progress = pyqtSignal(int, int)
     file_started = pyqtSignal(str)
     file_progress = pyqtSignal(str, float)
-    file_done = pyqtSignal(str, str, object)  # path, status, extra
+    # path, status, extra. extra: "ok" -> {"in", "out", "path" (gerçek çıktı), videoda "msg"}; "skip" -> {"reason":
+    # "exists" | "unsupported", varsa "path"}; "fail" -> hata metni; "cancel" -> None
+    file_done = pyqtSignal(str, str, object)
     finished_job = pyqtSignal(dict)
 
     def __init__(self, settings: dict, parent=None):
@@ -202,7 +212,7 @@ class JobWorker(DaemonWorker):
     def _video_method(self, msg) -> str:
         """Kodek/donanım etiketi; "(Orijinal korundu)" eki dile çevrilir."""
         text = str(msg)
-        suffix = " (Orijinal korundu)"
+        suffix = KEPT_ORIGINAL_SUFFIX
         if text.endswith(suffix):
             return f"{text[:-len(suffix)]} ({self._t('log_original_kept')})"
         return text
@@ -214,6 +224,56 @@ class JobWorker(DaemonWorker):
         if dst != natural and os.path.normcase(dst) in getattr(self, "_natural_outputs", set()):
             root, ext = os.path.splitext(natural)
             dst = f"{root} ({ext[1:].lower()}).mp4"
+        return dst
+
+    def _plan_outputs(self, files: list[str], common: str, output_dir: str) -> None:
+        """İş başında: her çıktı adının ilk sahibi (kuyruk sırasıyla) ve bu işte ayrılan adlar (bkz. ``_claim_output``)."""
+        self._output_owner: dict[str, str] = {}
+        for f in files:
+            self._output_owner.setdefault(os.path.normcase(relative_output(f, common, output_dir)), f)
+        self._reserved_outputs: set[str] = set()
+        self._claimed_outputs: dict[str, str] = {}
+
+    def _claim_output(self, src: str, dst: str, ext: str) -> str:
+        """Bu işte başka bir kaynağın çıktısıyla çakışmayan çıktı yolunu seçer ve ayırır.
+
+        İki kaynak aynı çıktıya düşebilir: a.png JPEG'e dönüşünce a.jpg'nin çıktısına, IMG.HEIC IMG.JPG'ninkine,
+        farklı klasörlerden (ya da sürücülerden) iki x.jpg aynı çıktı klasörüne. Görseller paralel işlendiği için
+        ikisi de "çıktı yok" görüp yazıyor, sonuncusu öncekini eziyordu; videolarda ikincisi "zaten var" diye
+        atlanıyordu. Adı kendi adı olan kaynak (sırada ilk gelen) onu korur. Diğeri, ``_video_dst``'deki
+        ``film (avi).mp4`` gibi: yalnızca dönüşüm çakışıyorsa ``a (png).png`` (-> ``a (png).jpg``), aynı ad iki kez
+        geliyorsa ``x (2).jpg``. Seçim her çalıştırmada aynıdır: ikinci çalıştırma yine "zaten var" diye atlar."""
+        owners = getattr(self, "_output_owner", None)
+        reserved = getattr(self, "_reserved_outputs", None)
+        if owners is None or reserved is None:
+            owners, reserved = {}, set()
+            self._output_owner, self._reserved_outputs = owners, reserved
+        claimed = getattr(self, "_claimed_outputs", None)
+        if claimed is None:
+            claimed = self._claimed_outputs = {}
+        if src in claimed:  # aynı kaynak yeniden sorulursa (bellek bütçesi beklemesi) aynı ad
+            return claimed[src]
+
+        def busy(path: str) -> bool:
+            key = os.path.normcase(path)
+            return key in reserved or owners.get(key, src) != src
+
+        def taken(path: str) -> bool:
+            return any(busy(candidate) for candidate in output_candidates(path, ext))
+
+        if taken(dst):
+            root, out_ext = os.path.splitext(dst)
+            if not busy(dst):  # yalnızca .jpg'ye dönüşen hâli başka bir kaynağın adı
+                root = f"{root} ({ext.lstrip('.').lower()})"
+                candidate, number = root + out_ext, 2
+            else:
+                candidate, number = f"{root} (2){out_ext}", 3
+            while taken(candidate):
+                candidate, number = f"{root} ({number}){out_ext}", number + 1
+            dst = candidate
+        for candidate in output_candidates(dst, ext):
+            reserved.add(os.path.normcase(candidate))
+        claimed[src] = dst
         return dst
 
     def file_setting(self, src: str, key: str):
@@ -248,6 +308,7 @@ class JobWorker(DaemonWorker):
         # Her kaynağın uzantısı korunmuş çıktı yolu: .avi -> .mp4 gibi değişen bir çıktı, aynı klasördeki
         # başka bir kaynağın çıktısıyla çakışmasın diye.
         self._natural_outputs = {os.path.normcase(relative_output(f, common, output_dir)) for f in files}
+        self._plan_outputs(files, common, output_dir)
         total = len(files)
         if total == 0:
             self.log.emit(self._t("log_no_files"))
@@ -327,14 +388,16 @@ class JobWorker(DaemonWorker):
                     src = pending[0]
                     name = os.path.basename(src)
                     ext = Path(src).suffix.lower()
-                    dst = relative_output(src, common, output_dir)
-                    if output_exists(dst, ext):
+                    natural = relative_output(src, common, output_dir)
+                    dst = self._claim_output(src, natural, ext)  # bellek beklemesinde tekrar sorulsa da aynı ad
+                    existing = existing_output(dst, ext)
+                    if existing:
                         pending.popleft()
                         self.file_started.emit(src)
                         stats.skip += 1
                         stats.done += 1
                         self.log.emit(self._t("log_skipped_exists", name=name))
-                        self.file_done.emit(src, "skip", None)
+                        self.file_done.emit(src, "skip", {"reason": "exists", "path": existing})
                         self.progress.emit(stats.done, stats.total)
                         continue
                     cost = estimate_image_memory(src)
@@ -342,6 +405,8 @@ class JobWorker(DaemonWorker):
                         break  # bellek bütçesi dolu: bir iş bitene kadar bekle
                     pending.popleft()
                     self.file_started.emit(src)
+                    if dst != natural:
+                        self.log.emit(self._t("log_output_renamed", name=name, target=os.path.basename(dst)))
                     try:
                         os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
                     except OSError as exc:
@@ -388,7 +453,7 @@ class JobWorker(DaemonWorker):
                     "log_image_done", done=stats.done, total=stats.total, name=name,
                     size_in=format_bytes(first_size), size_out=format_bytes(last_size), pct=self._pct(pct),
                 ))
-                self.file_done.emit(src, "ok", {"in": first_size, "out": last_size})
+                self.file_done.emit(src, "ok", {"in": first_size, "out": last_size, "path": out_path})
             elif result == CANCELLED:
                 self.file_done.emit(src, "cancel", None)
             else:
@@ -414,21 +479,28 @@ class JobWorker(DaemonWorker):
             stats.done += 1
             name = os.path.basename(src)
             ext = Path(src).suffix.lower()
-            dst = natural = relative_output(src, common, output_dir)
+            planned = natural = relative_output(src, common, output_dir)
             if ext in VIDEO_EXTS:
-                dst = self._video_dst(natural, s["codec"])
-                if dst != natural:
-                    self.log.emit(self._t(
-                        "log_container_switch", name=name, ext=ext, codec=s["codec"].upper(),
-                        target=os.path.basename(dst),
-                    ))
+                planned = self._video_dst(natural, s["codec"])
+            dst = self._claim_output(src, planned, ext)
+            if planned != natural:
+                self.log.emit(self._t(
+                    "log_container_switch", name=name, ext=ext, codec=s["codec"].upper(),
+                    target=os.path.basename(dst),
+                ))
+            elif dst != natural:
+                self.log.emit(self._t("log_output_renamed", name=name, target=os.path.basename(dst)))
+            # Kapsayıcısı değişen videoda eski sürümlerin yazdığı (kaynakla aynı uzantılı) çıktı da "var" sayılır;
+            # ad bu işteki başka bir kaynakla çakıştığı için değiştiyse o ad başkasınındır, bakılmaz.
+            legacy = natural if natural != dst and dst == planned else None
             self.file_started.emit(src)
 
             try:
-                if output_exists(dst, ext) or (natural != dst and output_exists(natural, ext)):
+                existing = existing_output(dst, ext) or (existing_output(legacy, ext) if legacy else None)
+                if existing:
                     stats.skip += 1
                     self.log.emit(self._t("log_skipped_exists", name=name))
-                    self.file_done.emit(src, "skip", None)
+                    self.file_done.emit(src, "skip", {"reason": "exists", "path": existing})
                     self.progress.emit(stats.done, stats.total)
                     continue
 
@@ -466,7 +538,8 @@ class JobWorker(DaemonWorker):
                         elapsed = format_duration(time.time() - started, s.get("lang"))
                         if success:
                             # orijinal korunduysa kendi uzantısıyla yazılmış olabilir (bkz. compress)
-                            last_size = os.path.getsize(getattr(video, "last_output", None) or dst)
+                            out_path = getattr(video, "last_output", None) or dst
+                            last_size = os.path.getsize(out_path)
                             stats.ok += 1
                             stats.bytes_in += first_size
                             stats.bytes_out += last_size
@@ -476,7 +549,7 @@ class JobWorker(DaemonWorker):
                                 size_in=format_bytes(first_size), size_out=format_bytes(last_size),
                                 pct=self._pct(pct), elapsed=elapsed,
                             ))
-                            self.file_done.emit(src, "ok", {"in": first_size, "out": last_size, "msg": msg})
+                            self.file_done.emit(src, "ok", {"in": first_size, "out": last_size, "msg": msg, "path": out_path})
                         elif msg == CANCELLED:
                             self.log.emit(self._t("log_stopped"))
                             self.file_done.emit(src, "cancel", None)
@@ -489,7 +562,7 @@ class JobWorker(DaemonWorker):
                         self.file_progress.emit(src, 1.0)
                 else:
                     stats.skip += 1
-                    self.file_done.emit(src, "skip", None)
+                    self.file_done.emit(src, "skip", {"reason": "unsupported"})
             except Exception as exc:
                 stats.fail += 1
                 log_error(f"Dosya işlenemedi: {src}", exc)

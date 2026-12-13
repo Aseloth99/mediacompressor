@@ -120,7 +120,7 @@ Resimler FFmpeg'siz çalışır; video için FFmpeg gerekir. İndirdiğiniz ya d
 
 Kuyruktaki bir dosyaya sağ tıklayınca **Canlı Önizleme / Karşılaştır**, **Kırp…** (videolar), **İstisna Uygula**, **Klasörde Göster** ve **Dosyayı Aç** çıkar.
 
-Komut satırı: `MediaCompressor.exe --minimized` (ya da `py -3.13 main.py --minimized`) tepside gizli başlatır. **Açılışta Başlat** bunu kullanır. İkinci bir kopya açılırsa çalışan kopya öne gelir.
+Komut satırı: `MediaCompressor.exe --minimized` (ya da `py -3.13 main.py --minimized`) tepside gizli başlatır. **Açılışta Başlat** bunu kullanır. İkinci bir kopya açılırsa çalışan kopya öne gelir. Betikler için [Komut satırı](#komut-satırı-betikler-ve-yapay-zekâ-için) bölümüne bakın.
 
 ### Klavye Kısayolları
 
@@ -147,6 +147,31 @@ Komut satırı: `MediaCompressor.exe --minimized` (ya da `py -3.13 main.py --min
 
 Ayarlar `%APPDATA%\MediaCompressor\config.json` dosyasındadır; günlükler ve çökme kayıtları `%LOCALAPPDATA%\MediaCompressor\logs` içindedir. macOS ve Linux'ta uygulama `~/Library/Application Support` ile `~/Library/Logs` ya da XDG klasörlerini kullanır.
 
+## Komut satırı (betikler ve yapay zekâ için)
+
+`MediaCompressor.exe --cli <komut> [seçenekler]` aynı sıkıştırma motorunu pencere açmadan çalıştırır: tepsi simgesi, bildirim ve güncelleme denetimi yoktur; pencerede kaydedilen ayarlar ne kullanılır ne değiştirilir. Pencere açıkken de çalışır. Kaynaktan: `py -3.13 main.py --cli <komut>`.
+
+stdout'taki her satır tek bir JSON nesnesidir: ilerleme satırları `{"event":"progress",...}` ve en sonda tek bir sonuç, `{"ok":true,...}` ya da `{"ok":false,"error":{"code":"...","message":"..."}}`. Anahtarlar İngilizcedir. Çıkış kodları: `0` başarılı, `1` iş başarısız, `2` yanlış komut, seçenek ya da değer. `--result DOSYA` sonucu ayrıca bir JSON dosyasına yazar.
+
+| Komut | Ne yapar |
+| --- | --- |
+| `compress <dosya ya da klasör>...` | Fotoğraf ve videoları sıkıştırır. Seçenekler: `--profile fast\|balanced\|quality`, `--out KLASÖR`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders` |
+| `probe <dosya>` | Dosyanın süresi, kodeği, çözünürlüğü, bit hızı ve boyutu |
+| `profiles` | Her profilin birebir ayarları |
+| `encoders` | Bu bilgisayarda çalışan GPU ve CPU video kodlayıcıları |
+| `help [komut]` | Tüm komutlar, seçenekler ve örnekler (JSON) |
+| `version` | Uygulama sürümü |
+
+```powershell
+PS> $r = .\MediaCompressor.exe --cli compress "D:\Telefon" --subfolders --out "D:\Kucuk" | Select-Object -Last 1 | ConvertFrom-Json
+PS> $r.ok, $r.totals.ok, $r.totals.saved_percent
+True
+12
+76.7
+```
+
+`files` içindeki her dosya giriş ve çıkış yolunu, boyutları, `ratio` (çıkış / giriş) değerini ve videolarda kullanılan kodlayıcıyı bildirir; iş sürerken `file_progress` satırları yüzdeyi ve kalan süreyi taşır. `--out` verilmezse çıktı Masaüstündeki, sistem dilinde adlandırılan `sıkıştırılmış` (sistem İngilizceyse `compressed`) klasörüne gider (pencere kendi arayüz dilini kullanır); `--out` bir kaynağın klasörü olamaz. Çıktısı zaten olan dosya atlanır, üzerine yazılmaz; iki girdi aynı çıktı adını paylaşmaz (ikincisi `a (png).jpg` ya da `x (2).jpg` olur). Videolar FFmpeg ister, fotoğraflar istemez. stdout'taki ASCII dışı karakterler `\uXXXX` kaçışıyla yazılır; Windows PowerShell 5.1 de doğru okur. `cmd.exe`'de kabuğun sonucu beklemesi için `start /wait` kullanın ya da çıktıyı bir boruya verin. İşi durdurmak için süreci sonlandırın ya da terminalde `Ctrl+C`'ye basın: yarım yazılan dosya silinir ve sonuç `cancelled` bildirir.
+
 ## Mimari
 
 ```
@@ -159,6 +184,7 @@ mediacompressor/
 ├── assets/icons/            uygulama simgesi
 ├── docs/images/             README ekran görüntüleri
 ├── src/
+│   ├── cli.py               komut satırı (--cli): compress, probe, profiles, encoders
 │   ├── core/                sıkıştırma motoru
 │   │   ├── app_info.py          ad, sürüm, güncelleme adresi, klasör adları
 │   │   ├── ffmpeg_manager.py    FFmpeg'i bul / indir (SHA-256 denetimli)
@@ -166,6 +192,7 @@ mediacompressor/
 │   │   ├── video_compressor.py  FFmpeg komutu kurma, ilerleme ayrıştırma, GPU'dan CPU'ya düşme
 │   │   ├── image_compressor.py  Pillow / piexif hattı (JPEG, PNG, WebP, HEIC, AVIF, JPEG XL)
 │   │   ├── job_manager.py       JobWorker: kuyruğu çalıştırır, paralel resim, dosyaya özel istisna
+│   │   ├── profiles.py          profil ve çözünürlük tabloları (pencere ve komut satırı)
 │   │   ├── atomic_output.py     geçici dosya + yeniden adlandırma ile yazma
 │   │   ├── eta.py               iş miktarına göre kalan süre tahmini
 │   │   └── workers.py           arka plan işçisi tabanı ve güvenli kapanış
@@ -178,6 +205,7 @@ mediacompressor/
 │   │   ├── title_bar.py, chrome_dialog.py, message_box.py   çerçevesiz pencereler ve özel mesaj kutuları
 │   │   ├── tray.py, notice_bar.py, drop_zone.py, icons.py, path_label.py, res_combo.py
 │   └── utils/               ortak yardımcılar
+│       ├── cli_io.py            --cli altyapısı: JSON Lines çıktı, argüman ayrıştırma, konsola bağlanma
 │       ├── config.py            ayar dosyası (atomik kayıt, bozuk dosya karantinaya alınır)
 │       ├── locales.py           Türkçe / İngilizce metinler
 │       ├── theme_manager.py     açık / koyu temalar ve vurgu renkleri
@@ -192,6 +220,7 @@ flowchart LR
     M[main.py] --> W[MainWindow]
     W --> Q[QueuePanel]
     W -->|ayar sözlüğü| J[JobWorker]
+    C["cli.py (--cli)"] -->|ayar sözlüğü| J
     J --> I[ImageCompressor<br/>Pillow]
     J --> V[VideoCompressor]
     V --> G[GpuDetector]
@@ -219,7 +248,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 py -3.13 -X utf8 -m unittest discover -s tests
 ```
 
-Testler gerçek ayarlarınıza dokunmaz: `tests/_support.py` profil klasörlerini geçici bir dizine yönlendirir. Birkaç test, kuruluysa gerçek bir FFmpeg kullanır, değilse atlanır. Yalnızca Windows'ta çalışan bir test, mesaj kutusu yerleşimini denetlemek için ekranın çok dışında gerçek pencereler açar; atlamak için `MB_SKIP_REAL=1` verin.
+Testler gerçek ayarlarınıza dokunmaz: `tests/_support.py` profil klasörlerini geçici bir dizine yönlendirir. Birkaç test, kuruluysa gerçek bir FFmpeg kullanır, değilse atlanır. Yalnızca Windows'ta çalışan bir test, mesaj kutusu yerleşimini denetlemek için ekranın çok dışında gerçek pencereler açar; atlamak için `MB_SKIP_REAL=1` verin. `tests/test_cli_exe.py`, `MC_CLI_EXE` derlenmiş bir exe'yi gösterdiğinde onu uçtan uca dener, yoksa atlanır.
 
 ## Platform Desteği
 
