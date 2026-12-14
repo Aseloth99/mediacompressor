@@ -111,6 +111,16 @@ class ParseArgsTests(unittest.TestCase):
             parse_args(_cmd(min_args=0, max_args=0), ["x"])
         self.assertEqual(caught.exception.code, "too_many_arguments")
 
+    def test_extra_arguments_are_counted_never_echoed(self):
+        """Fazla argüman yanlış yere yazılmış bir parola olabilir: hata iletisinde yalnızca sayısı geçer."""
+        for command, tokens, count in ((_cmd(max_args=1), ["x", "Gizli!Parola"], 2),
+                                       (_cmd(min_args=0, max_args=0, arguments=""), ["Gizli!Parola", "y", "z"], 3)):
+            with self.subTest(tokens=tokens), self.assertRaises(CliUsageError) as caught:
+                parse_args(command, tokens)
+            self.assertEqual(caught.exception.code, "too_many_arguments")
+            self.assertNotIn("Gizli", caught.exception.message)
+            self.assertIn(f"(got {count})", caught.exception.message)
+
     def test_result_option_and_out_alias(self):
         p = parse_args(_cmd(), ["x", "--result", "r.json"])
         self.assertEqual(p.result_path, "r.json")
