@@ -77,6 +77,12 @@ class UpdateDialogTests(ModalGuard, unittest.TestCase):
         dialog.update_accepted.connect(lambda: self.signals.__setitem__("accepted", self.signals["accepted"] + 1))
         dialog.update_deferred.connect(lambda: self.signals.__setitem__("deferred", self.signals["deferred"] + 1))
         dialog.update_cancelled.connect(lambda: self.signals.__setitem__("cancelled", self.signals["cancelled"] + 1))
+        self.backgrounded = 0
+
+        def _bg():
+            self.backgrounded += 1
+
+        dialog.update_backgrounded.connect(_bg)
         dialog.show()
         self.app.processEvents()
         return dialog
@@ -214,8 +220,9 @@ class UpdateDialogTests(ModalGuard, unittest.TestCase):
         dialog.update_btn.click()
         self.assertEqual(dialog.state, UpdateDialog.DOWNLOADING)
 
-    def test_closing_while_downloading_cancels_the_download_and_closes(self) -> None:
-        for how in ("escape", "x", "button", "reject"):
+    def test_closing_while_downloading_keeps_it_going_only_the_cancel_button_cancels(self) -> None:
+        # Kullanıcı pencereyi kapatınca indirmenin kesildiğini fark etti: Esc / X artık iptal değil (arka planda sürer).
+        for how, cancelled, backgrounded in (("escape", 0, 1), ("x", 0, 1), ("reject", 0, 1), ("button", 1, 0)):
             dialog = self._dialog()
             dialog.update_btn.click()
             if how == "escape":
@@ -227,7 +234,20 @@ class UpdateDialogTests(ModalGuard, unittest.TestCase):
             else:
                 dialog.reject()
             self.assertFalse(dialog.isVisible(), how)
-            self.assertEqual((self.signals["cancelled"], self.signals["deferred"]), (1, 0), how)
+            self.assertEqual((self.signals["cancelled"], self.signals["deferred"], self.backgrounded),
+                             (cancelled, 0, backgrounded), how)
+
+    def test_the_dialog_says_it_can_be_closed_only_while_downloading(self) -> None:
+        dialog = self._dialog()
+        self.assertFalse(dialog.background_hint.isVisible())
+        dialog.update_btn.click()
+        self.assertTrue(dialog.background_hint.isVisible())
+        self.assertIn("kapatabilirsiniz", dialog.background_hint.text())
+        for enter in (lambda: dialog.show_error("x"), dialog.show_waiting_for_job, dialog.show_ready, dialog.show_installing):
+            dialog.show_downloading()
+            enter()
+            self.assertFalse(dialog.background_hint.isVisible(), enter)
+        self.assertIn("background", self._dialog(lang="en").background_hint.text())
 
     def test_later_and_escape_defer_exactly_once(self) -> None:
         dialog = self._dialog()
@@ -650,11 +670,161 @@ class MainWindowUpdateIntegrationTests(ModalGuard, unittest.TestCase):
         self.assertEqual(dialog.state, UpdateDialog.ERROR)
         self.assertIn("klasöre yazılamıyor", dialog.error_label.text())
 
-    def test_closing_the_dialog_while_downloading_cancels_and_a_late_completion_never_installs(self) -> None:
+    def test_closing_the_dialog_while_downloading_keeps_it_going_and_installs_when_done(self) -> None:
         dialog = self._open_dialog()
         dialog.update_btn.click()
         with mock.patch.object(UpdateInstaller, "cancel_download") as cancel:
             dialog.close()  # X
+        cancel.assert_not_called()
+        self.assertFalse(dialog.isVisible())
+        self.assertIsNone(self.w.update_dialog)
+        self.assertFalse(self.w.config.get("declined_update_version", ""), "kapatmak ret değil")
+        self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.mock_install.assert_called_once_with("C:/Temp/u.pkg", visible=False, old_version=VERSION)
+
+    def _background(self):
+        dialog = self._open_dialog()
+        dialog.update_btn.click()
+        dialog.close()  # X: indirme arka planda sürer
+        self.assertIsNone(self.w.update_dialog)
+
+    def _busy_job(self):
+        self.w.worker = types.SimpleNamespace(isRunning=lambda: True, stop=lambda: None, wait=lambda *a: True)
+        self.addCleanup(setattr, self.w, "worker", None)
+
+    def test_a_closed_window_download_finishing_during_a_compression_installs_when_it_ends(self) -> None:
+        self._background()
+        self._busy_job()
+        self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.mock_install.assert_not_called()
+        self.w.worker = None
+        self.w._on_job_finished({"cancelled": False, "ok": 1, "skip": 0, "fail": 0})
+        self.mock_install.assert_called_once_with("C:/Temp/u.pkg", visible=False, old_version=VERSION)
+
+    def test_a_closed_window_download_is_still_installed_when_the_compression_is_cancelled(self) -> None:
+        # İsteğe bağlı paket iş iptalinde kendiliğinden kurulmaz; ama kullanıcı "Şimdi Güncelle" deyip pencereyi kapatmıştı
+        # (pencere yok, "Şimdi Güncelle" diyebileceği bir yer kalmadı).
+        self._background()
+        self._busy_job()
+        self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.w.worker = None
+        self.w._on_job_finished({"cancelled": True, "ok": 0, "skip": 0, "fail": 0})
+        self.mock_install.assert_called_once()
+
+    def test_files_waiting_in_the_queue_hold_the_restart_and_a_balloon_offers_the_install(self) -> None:
+        tray = mock.MagicMock()
+        self.w.tray = tray
+        self.addCleanup(setattr, self.w, "tray", None)
+        self._background()
+        self.w.queue.set_files(["C:/Videolar/a.mp4", "C:/Videolar/b.mp4"])  # X'ten sonra kuyruğa eklendi (sıra bekliyor)
+        self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.mock_install.assert_not_called()
+        self.assertEqual(self.w._pending_install, "C:/Temp/u.pkg")
+        tray.notify.assert_called_once()
+        self.assertEqual(tray.notify.call_args[0][0], "Güncelleme İndirildi")
+        self.w._on_notification_clicked()  # balona tıklandı: pencere açılır, "Şimdi Güncelle" yeniden indirmeden kurar
+        self.assertIsNotNone(self.w.update_dialog)
+        self.w.update_dialog.update_btn.click()
+        self.mock_install.assert_called_once()
+        self.assertEqual(len(FakeDownload.instances), 1)
+
+    def _held_package(self):
+        """X ile kapatıldı, kuyrukta sıra bekleyen dosyalar var: paket indi ve bekletildi (balon)."""
+        self.w.tray = mock.MagicMock()
+        self.addCleanup(setattr, self.w, "tray", None)
+        self._background()
+        self.w.queue.set_files(["C:/Videolar/a.mp4"])
+        self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.assertEqual(self.w._pending_install, "C:/Temp/u.pkg")
+
+    def test_later_on_a_held_package_means_later_even_after_the_next_compression(self) -> None:
+        self._held_package()
+        self.w._on_notification_clicked()
+        self.w.update_dialog.later_btn.click()  # "Daha Sonra"
+        self.app.processEvents()
+        self.w.queue.mark("C:/Videolar/a.mp4", "ok")  # kuyruk sıkıştırıldı, iş normal bitti
+        self.w._on_job_finished({"cancelled": False, "ok": 1, "skip": 0, "fail": 0})
+        self.mock_install.assert_not_called()
+        self.assertEqual(self.w._pending_install, "C:/Temp/u.pkg", "paket durur: sonra Şimdi Güncelle yeniden indirmeden kurar")
+        self.w.show_pending_update()
+        self.w.update_dialog.update_btn.click()
+        self.mock_install.assert_called_once()
+        self.assertEqual(len(FakeDownload.instances), 1)
+
+    def test_update_now_after_later_installs_when_the_running_compression_ends(self) -> None:
+        self._held_package()
+        self.w._on_notification_clicked()
+        self.w.update_dialog.later_btn.click()
+        self.app.processEvents()
+        self._busy_job()  # kuyruk sıkıştırılıyor
+        self.w.show_pending_update()
+        self.w.update_dialog.update_btn.click()  # fikrini değiştirdi: Şimdi Güncelle → "iş bitince kurulacak"
+        self.assertEqual(self.w.update_dialog.state, self.w.update_dialog.WAITING)
+        self.w.worker = None
+        self.w.queue.mark("C:/Videolar/a.mp4", "ok")
+        self.w._on_job_finished({"cancelled": False, "ok": 1, "skip": 0, "fail": 0})
+        self.mock_install.assert_called_once()
+
+    def test_a_newer_version_replaces_a_held_old_package(self) -> None:
+        self._held_package()
+        self.w._on_update_available("1.2.4", URL, "", False, 1, SHA)
+        self.assertIsNone(self.w._pending_install, "eski sürümün paketi yeni sürümün penceresinden kurulmaz")
+        self.assertFalse(self.w._install_when_ready)
+        self.w.queue.set_files([])
+        self.w.show_pending_update()
+        self.w.update_dialog.update_btn.click()
+        self.assertEqual(len(FakeDownload.instances), 2, "yeni sürüm indirilir")
+        self.mock_install.assert_not_called()
+
+    def test_closing_the_window_over_an_automatic_download_does_not_make_it_requested(self) -> None:
+        self._offer()
+        self.w._begin_silent_update(self.w._pending_update, mandatory=False)  # otomatik kurulum (boştayken)
+        self.assertEqual(len(FakeDownload.instances), 1)
+        self.w.show_pending_update()  # kullanıcı bakmak için açtı: indirmeye katılır
+        self.assertEqual(self.w.update_dialog.state, self.w.update_dialog.DOWNLOADING)
+        self.w.update_dialog.close()
+        self.assertFalse(self.w._install_when_ready)
+
+    def test_finished_rows_in_the_queue_do_not_hold_the_restart(self) -> None:
+        self._background()
+        self.w.queue.set_files(["C:/Videolar/a.mp4"])
+        self.w.queue.mark("C:/Videolar/a.mp4", "ok")
+        self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.mock_install.assert_called_once()
+
+    def test_an_open_dialog_holds_the_restart(self) -> None:
+        self._background()
+        with mock.patch.object(QApplication, "activeModalWidget", return_value=object()):  # ör. Ayarlar açık
+            self.installer.download_complete.emit("C:/Temp/u.pkg")
+        self.mock_install.assert_not_called()
+        self.assertEqual(self.w._pending_install, "C:/Temp/u.pkg")
+
+    def test_reopening_during_a_background_download_shows_it_and_starts_no_second_one(self) -> None:
+        dialog = self._open_dialog()
+        dialog.update_btn.click()
+        dialog.close()  # X
+        self.w.show_pending_update()
+        again = self.w.update_dialog
+        self.assertEqual(again.state, UpdateDialog.DOWNLOADING)
+        self.assertTrue(again.background_hint.isVisible())
+        self.assertEqual(len(FakeDownload.instances), 1)
+
+    def test_a_background_download_failure_is_a_tray_balloon(self) -> None:
+        tray = mock.MagicMock()
+        self.w.tray = tray
+        dialog = self._open_dialog()
+        dialog.update_btn.click()
+        dialog.close()  # X
+        self.installer.download_failed.emit("ağ koptu")
+        tray.notify.assert_called_once()
+        self.assertEqual(self.w.pending_update_version(), "1.2.3")
+        self.w.tray = None
+
+    def test_the_cancel_button_while_downloading_cancels_and_a_late_completion_never_installs(self) -> None:
+        dialog = self._open_dialog()
+        dialog.update_btn.click()
+        with mock.patch.object(UpdateInstaller, "cancel_download") as cancel:
+            dialog.cancel_btn.click()
         cancel.assert_called_once()
         self.mock_cleanup.assert_called()
         self.assertFalse(dialog.isVisible())
@@ -668,7 +838,7 @@ class MainWindowUpdateIntegrationTests(ModalGuard, unittest.TestCase):
     def test_a_download_started_again_after_cancel_is_not_blocked_by_the_old_thread(self) -> None:
         dialog = self._open_dialog()
         dialog.update_btn.click()
-        dialog.reject()
+        dialog.cancel_btn.click()
         self.w.show_pending_update()
         self.w.update_dialog.update_btn.click()
         self.assertEqual(len(FakeDownload.instances), 2)

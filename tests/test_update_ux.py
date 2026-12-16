@@ -48,6 +48,9 @@ class FakeWindow:
         self._download_wanted = False
         self._installing = False
         self._pending_install = None
+        self._pending_install_version = ""
+        self._pending_install_deferred = False
+        self._dl_version = ""
         self.update_dialog = None
         # açık Ayarlar penceresi: bekleyen sürüm ona canlı iletilir
         settings_dialog = types.SimpleNamespace(show_pending_update=lambda v: self.calls.append(("settings", v)))
@@ -75,6 +78,15 @@ class FakeWindow:
 
     def _job_running(self):
         return MW._job_running(self)
+
+    def _drop_outdated_package(self, version):
+        return MW._drop_outdated_package(self, version)
+
+    def _update_busy(self):
+        return MW._update_busy(self)
+
+    def _download_active(self):
+        return MW._download_active(self)
 
     def _download_active(self):
         return MW._download_active(self)

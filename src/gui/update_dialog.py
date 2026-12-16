@@ -47,7 +47,10 @@ class UpdateDialog(ChromeDialog):
 
     update_accepted = pyqtSignal()   # Şimdi Güncelle / Tekrar dene
     update_deferred = pyqtSignal()   # Daha Sonra (ya da pencereyi kapatma)
-    update_cancelled = pyqtSignal()  # indirme sürerken İptal / Esc / X
+    update_cancelled = pyqtSignal()  # indirme sürerken İptal (yalnızca düğme)
+    # İndirme sürerken Esc / X: pencere kapanır, indirme arka planda sürer (bitince kurulur). Eskiden bu da iptaldi;
+    # kullanıcı pencereyi kapatınca indirmenin kesildiğini fark etti.
+    update_backgrounded = pyqtSignal()
 
     def __init__(
         self, version: str, release_notes: str, is_mandatory: bool = False,
@@ -58,6 +61,7 @@ class UpdateDialog(ChromeDialog):
         self.version = version
         self.is_mandatory = is_mandatory
         self.state = self.IDLE
+        self._cancel_requested = False
         self.setWindowTitle(t("update_dialog_title", self.lang))
         self.setMinimumWidth(520)  # yükseklik yerleşimden gelir: sabit asgari yükseklik hata/notlar uzayınca kırpardı
         self.resize(560, 500)
@@ -109,6 +113,12 @@ class UpdateDialog(ChromeDialog):
         self.progress_label.setWordWrap(True)
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.progress_label)
+        self.background_hint = QLabel(t("update_background_hint", self.lang))
+        self.background_hint.setObjectName("hint_label")
+        self.background_hint.setVisible(False)  # yalnızca indirme sürerken
+        self.background_hint.setWordWrap(True)
+        self.background_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.background_hint)
         self.status_label = QLabel()
         self.status_label.setVisible(False)
         self.status_label.setWordWrap(True)
@@ -134,7 +144,7 @@ class UpdateDialog(ChromeDialog):
         buttons.addStretch()
         self.cancel_btn = QPushButton(t("cancel", self.lang))
         self.cancel_btn.setAutoDefault(False)
-        self.cancel_btn.clicked.connect(self.reject)
+        self.cancel_btn.clicked.connect(self._on_cancel)
         buttons.addWidget(self.cancel_btn)
         self.later_btn = QPushButton(t("update_later", self.lang))
         self.later_btn.setAutoDefault(False)
@@ -165,6 +175,7 @@ class UpdateDialog(ChromeDialog):
         self.close_btn.setVisible(state == self.WAITING)
         self.progress_bar.setVisible(downloading)
         self.progress_label.setVisible(downloading)
+        self.background_hint.setVisible(downloading)
         self.status_label.setVisible(state in (self.INSTALLING, self.WAITING))
         self.error_box.setVisible(error)
 
@@ -173,6 +184,7 @@ class UpdateDialog(ChromeDialog):
         self.update_accepted.emit()  # ana pencere reddederse (ön denetim) show_error ile durumu değiştirir
 
     def show_downloading(self) -> None:
+        self._cancel_requested = False
         self.progress_bar.setRange(0, 0)  # ilk ilerleme gelene dek belirsiz
         self.progress_label.setText(t("update_downloading", self.lang))
         self._set_state(self.DOWNLOADING)
@@ -213,13 +225,21 @@ class UpdateDialog(ChromeDialog):
             text += f" — {speed}"
         self.progress_label.setText(text)
 
+    def _on_cancel(self):
+        """İptal düğmesi (yalnızca indirme sürerken görünür): indirmeyi durdurur ve kapatır."""
+        self._cancel_requested = True
+        self.reject()
+
     def reject(self):
-        """Esc / X / Daha Sonra / İptal. Kurulum başladıysa kapanmaz; indirme sürüyorsa iptal edilir (indirme arka
-        planda sürüp pencere kapandıktan sonra uygulamayı habersiz yeniden başlatmasın)."""
+        """Esc / X / Daha Sonra / İptal. Kurulum başladıysa kapanmaz. İndirme sürerken yalnızca İptal düğmesi iptal eder;
+        Esc / X pencereyi kapatır, indirme arka planda sürer ve bitince kurulur (kullanıcı "Şimdi Güncelle" demişti)."""
         if self.state == self.INSTALLING:
             return
         if self.state == self.DOWNLOADING:
-            self.update_cancelled.emit()
+            if self._cancel_requested:
+                self.update_cancelled.emit()
+            else:
+                self.update_backgrounded.emit()
         elif self.state in (self.IDLE, self.ERROR) and not self.is_mandatory:
             self.update_deferred.emit()
         super().reject()
