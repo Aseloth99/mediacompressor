@@ -22,7 +22,7 @@ from _support import ROOT  # noqa: E402
 
 from PyQt6.QtCore import QEventLoop, QTimer, Qt  # noqa: E402
 from PyQt6.QtGui import QIcon  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QSystemTrayIcon  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QCheckBox, QFrame, QLabel, QPushButton, QSystemTrayIcon  # noqa: E402
 
 from src.gui import main_window as mw  # noqa: E402
 from src.gui import message_box  # noqa: E402
@@ -751,50 +751,56 @@ class MessageBoxWiringTests(WindowCase):
 
 
 class SettingsHeaderTests(_Base):
-    def test_version_is_written_once_in_the_updates_section(self) -> None:
+    def test_version_shows_in_the_sidebar_the_about_card_and_the_update_line_only(self) -> None:
+        """Lumina 1.3 düzeni: sürüm kenar çubuğunun dibinde, Hakkında kartında ve güncelleme satırında; başka yerde yok."""
         from src.core.app_info import VERSION
 
         ThemeManager(self.app).apply_from_setting("dark")
         dlg = SettingsDialog(_config(language="tr"), "", "", None)
         self.addCleanup(dlg.deleteLater)
-        texts = [lab.text() for lab in dlg.findChildren(QLabel)]
-        self.assertEqual(sum(VERSION in text for text in texts), 1, texts)
-        self.assertIn(VERSION, dlg.update_status.text())
+        with_version = [lab for lab in dlg.findChildren(QLabel) if VERSION in lab.text()]
+        self.assertCountEqual(with_version, [dlg.lbl_sidebar_version, dlg.hero.lbl_version, dlg.update_status])
+        self.assertEqual(dlg.lbl_sidebar_version.text(), f"Medya Sıkıştırıcı {VERSION}")
+        self.assertTrue(dlg.stack.widget(dlg.PAGE_ABOUT).isAncestorOf(dlg.update_status))
 
-    def test_each_page_is_one_card_with_a_neutral_section_header(self) -> None:
-        """Ayarlar sayfaları tek kart düzeninde: kart + sekmenin adını taşıyan nötr 12pt başlık (uygulama adı değil)."""
-        from PyQt6.QtWidgets import QFrame
-
+    def test_pages_have_a_neutral_header_and_grouped_row_cards(self) -> None:
+        """Lumina 1.3 düzeni: sayfa başlığı sekmenin adı (nötr 12 pt), ayarlar başlıklı gruplarda; her grup tek kart,
+        satırlar arasında ince çizgi. Hakkında sayfası başlık yerine kimlik kartıyla açılır."""
+        from src.gui.settings_rows import SettingGroup
         from src.utils import theme_manager as tm
 
         theme = ThemeManager(self.app)
         theme.apply_from_setting("dark", "rose")
         dlg = SettingsDialog(_config(language="tr"), "", "", None, theme=theme)
         self.addCleanup(dlg.deleteLater)
-        self.assertEqual(dlg.stack.count(), 2)
-        self.assertEqual([h.text() for h in dlg.page_headers], ["Genel", "Güncellemeler"])
-        self.assertEqual([h.text() for h in dlg.page_headers], [b.text() for b in dlg.nav_buttons])
-        for index, (card, header) in enumerate(zip(dlg.page_cards, dlg.page_headers)):
+        self.assertEqual(dlg.stack.count(), 3)
+        self.assertEqual([h.text() for h in dlg.page_headers], ["Genel", "Görünüm"])
+        self.assertEqual([h.text() for h in dlg.page_headers], [b.text() for b in dlg.nav_buttons[:2]])
+        for index, header in enumerate(dlg.page_headers):
             page = dlg.stack.widget(index)
-            cards = [f for f in page.findChildren(QFrame) if f.objectName() == "settings_card"]
-            self.assertEqual(cards, [card], "sayfa başına tek kart")
-            self.assertIs(page.layout().itemAt(0).widget(), card)
-            self.assertEqual(page.layout().count(), 1, "sayfanın tüm içeriği kartın içinde")
             self.assertEqual(header.objectName(), "section_header")
-            self.assertIs(card.layout().itemAt(0).widget(), header, "başlık kartın ilk satırı")
-        for control in (dlg.lang_combo, dlg.theme_combo, dlg.start_win, dlg.notify):
-            self.assertTrue(dlg.page_cards[0].isAncestorOf(control))
-        for control in (dlg.auto_update, dlg.auto_install, dlg.check_btn, dlg.update_status):
-            self.assertTrue(dlg.page_cards[1].isAncestorOf(control))
+            self.assertIs(page.layout().itemAt(0).widget(), header, "başlık sayfanın ilk satırı")
+        for index in range(dlg.stack.count()):
+            groups = dlg.stack.widget(index).findChildren(SettingGroup)
+            self.assertTrue(groups, index)
+            for group in groups:
+                self.assertEqual(group.card.objectName(), "setting_card")
+                dividers = [w for w in group.card.findChildren(QFrame) if w.objectName() == "row_divider"]
+                if group is not dlg.features:  # öne çıkanlar tek liste: çizgisiz
+                    self.assertEqual(len(dividers), len(group.rows) - 1)
+        about = dlg.stack.widget(dlg.PAGE_ABOUT)
+        self.assertIs(about.layout().itemAt(0).widget(), dlg.hero)
         for base, dark in ((tm.DARK, True), (tm.LIGHT, False)):
             p = tm._with_accent(base, "rose", dark)
             sheet = tm._build(p)
             header_rule = _strict_rule(sheet, "QLabel#section_header")
             self.assertIn("font-size: 12pt;", header_rule)
             self.assertNotIn("color", header_rule, "nötr: vurgu rengi değil, genel yazı rengi")
-            card_rule = _strict_rule(sheet, "QFrame#adv_card, QFrame#settings_card")
-            for decl in (f"background-color: {p['sunken']};", f"border: 1px solid {p['border']};", "border-radius: 10px;"):
+            card_rule = _strict_rule(sheet, "QFrame#setting_card")
+            for decl in (f"background-color: {p['raised']};", f"border: 1px solid {p['chip_border']};",
+                         "border-radius: 8px;"):
                 self.assertIn(decl, card_rule)
+            self.assertIn(f"color: {p['text_muted']};", _strict_rule(sheet, "QLabel#row_desc, QLabel#row_value"))
 
     def test_selected_accent_ring_uses_the_theme_text_colour(self) -> None:
         theme = ThemeManager(self.app)
@@ -934,29 +940,36 @@ def _top_colors(icon, size: int = 32, count: int = 3) -> list:
 
 
 class SettingsNavTests(_Base):
-    def test_sidebar_has_checkable_nav_buttons_with_colored_icons(self) -> None:
-        from src.gui import icons
+    def test_sidebar_has_checkable_nav_buttons_with_line_icons(self) -> None:
+        from src.gui.settings_icons import settings_icon
+        from src.utils.theme_manager import _nav_colors
 
-        ThemeManager(self.app).apply_from_setting("dark")
-        dlg = SettingsDialog(_config(language="tr"), "", "", None)
+        theme = ThemeManager(self.app)
+        theme.apply_from_setting("dark")
+        dlg = SettingsDialog(_config(language="tr"), "", "", None, theme=theme)
         self.addCleanup(dlg.deleteLater)
+        pal = theme.get_palette()
+        active, idle = _nav_colors(pal)[1], pal["text_muted"]
         self.assertEqual(dlg.sidebar.objectName(), "sidebar")
-        self.assertEqual([b.text() for b in dlg.nav_buttons], ["Genel", "Güncellemeler"])
-        self.assertEqual(dlg.stack.count(), 2)
-        for btn, name in zip(dlg.nav_buttons, ("settings", "update")):
+        self.assertEqual([b.text() for b in dlg.nav_buttons], ["Genel", "Görünüm", "Hakkında"])
+        self.assertEqual(dlg.stack.count(), 3)
+        for index, (btn, name) in enumerate(zip(dlg.nav_buttons, ("general", "appearance", "about"))):
             self.assertEqual(btn.objectName(), "nav_btn")
             self.assertTrue(btn.isCheckable() and btn.autoExclusive())
             btn.ensurePolished()   # stil sayfası uygulandıktan sonra da 38 px (QSS min-height sabit boyu ezmesin)
             self.assertEqual((btn.minimumHeight(), btn.maximumHeight()), (38, 38))
-            self.assertTrue(_same_icon(btn.icon(), icons.menu_icon(name)), name)
-        self.assertEqual([b.isChecked() for b in dlg.nav_buttons], [True, False])
-        dlg.nav_buttons[1].click()
-        self.assertEqual(dlg.stack.currentIndex(), 1)
-        self.assertEqual([b.isChecked() for b in dlg.nav_buttons], [False, True])
-        self.assertTrue(dlg.stack.widget(0).isAncestorOf(dlg.theme_combo))
+            # tek renk çizgi simge: seçili sekmede vurgu tonu, diğerlerinde soluk yazı rengi (Lumina 1.3)
+            self.assertTrue(_same_icon(btn.icon(), settings_icon(name, active if index == 0 else idle)), name)
+        self.assertEqual([b.isChecked() for b in dlg.nav_buttons], [True, False, False])
+        dlg.nav_buttons[2].click()
+        self.assertEqual(dlg.stack.currentIndex(), 2)
+        self.assertEqual([b.isChecked() for b in dlg.nav_buttons], [False, False, True])
+        self.assertTrue(_same_icon(dlg.nav_buttons[2].icon(), settings_icon("about", active)))
+        self.assertTrue(_same_icon(dlg.nav_buttons[0].icon(), settings_icon("general", idle)))
         self.assertTrue(dlg.stack.widget(0).isAncestorOf(dlg.start_win))
-        self.assertTrue(dlg.stack.widget(1).isAncestorOf(dlg.auto_update))
-        self.assertTrue(dlg.stack.widget(1).isAncestorOf(dlg.update_status))
+        self.assertTrue(dlg.stack.widget(1).isAncestorOf(dlg.theme_combo))
+        self.assertTrue(dlg.stack.widget(2).isAncestorOf(dlg.auto_update))
+        self.assertTrue(dlg.stack.widget(2).isAncestorOf(dlg.update_status))
         self.assertGreaterEqual(dlg.sidebar.width(), 150)
 
     def test_nav_rules_match_lumina(self) -> None:

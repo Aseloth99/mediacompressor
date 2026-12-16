@@ -81,15 +81,19 @@ class DropZone(QFrame):
         self.open_folder_btn.setText(t("open_folder", lang))
         if not self._has_custom_status:
             self._status_full = t("not_selected", lang)
+            self._status_tip = self._status_full
             self._elide_status()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._elide_status()
 
-    def set_status(self, text: str):
+    def set_status(self, text: str, tooltip: str = ""):
+        """`text`: satırda görünen kısa ad (klasör/dosya adı); `tooltip`: üzerine gelince görünen tam yol(lar).
+        Satırda tam yol yazmaz: uzun yollar dar alanda taşar ya da ortadan kesilip okunmaz olurdu."""
         self._has_custom_status = bool(text)
         self._status_full = text or t("not_selected", self.lang)
+        self._status_tip = tooltip or self._status_full
         self._elide_status()
 
     def set_folder_open_visible(self, visible: bool):
@@ -103,7 +107,7 @@ class DropZone(QFrame):
                 self._status_full, Qt.TextElideMode.ElideMiddle, width
             )
         )
-        self.status.setToolTip(self._status_full)
+        self.status.setToolTip(getattr(self, "_status_tip", "") or self._status_full)
 
     @staticmethod
     def _dropped_paths(mime) -> list[str]:

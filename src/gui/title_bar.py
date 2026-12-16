@@ -117,6 +117,7 @@ class TitleBar(QFrame):
         self._ink_color: str | None = None   # pencere düğmesi glifleri (− ve × ile aynı metin rengi)
         self._maximized = False
         self._update_version = ""
+        self._update_note = ""   # kurulum işin bitmesini bekliyorsa ↑ ipucuna eklenir
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 6, 0)
@@ -420,12 +421,18 @@ class TitleBar(QFrame):
             self._balance_title_bar()
         self._refresh_update_button()
 
+    def set_update_note(self, note: str) -> None:
+        """Kurulum işin bitmesini bekliyorsa ("Güncelleme hazır · iş bitince kurulacak") ↑ ipucunda görünür."""
+        self._update_note = str(note or "")
+        self._refresh_update_button()
+
     def _refresh_update_button(self) -> None:
         lang = self._lang
         self.update_btn.setAccessibleName(t("update_btn_name", lang))
-        self.update_btn.setToolTip(
-            t("update_pill_tip", lang).format(version=self._update_version) if self._update_version else ""
-        )
+        tip = t("update_pill_tip", lang).format(version=self._update_version) if self._update_version else ""
+        if tip and self._update_note:
+            tip = f"{self._update_note}\n{tip}"
+        self.update_btn.setToolTip(tip)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

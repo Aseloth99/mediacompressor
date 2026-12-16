@@ -583,3 +583,26 @@ class SlideAnimationTests(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SourcePathTooltipTests(_Base):
+    """Kaynak satırında yalnızca ad (taşmasın), üzerine gelince tam yol."""
+
+    def test_source_row_shows_the_name_and_the_full_path_on_hover(self):
+        w = self.make_window()
+        (a,) = self.make_files("a.jpg")
+        folder = os.path.dirname(a)
+        w._add_sources([folder], replace=True)
+        self.app.processEvents()
+        self.assertEqual(w.drop.status.text(), os.path.basename(folder))
+        self.assertEqual(w.drop.status.toolTip(), os.path.normpath(folder))
+
+    def test_many_sources_list_their_paths_in_the_tooltip(self):
+        w = self.make_window()
+        files = self.make_files(*[f"f{i:02d}.jpg" for i in range(12)])
+        w._add_sources(files, replace=True)
+        self.app.processEvents()
+        tip = w.drop.status.toolTip().split("\n")
+        self.assertEqual(tip[0], os.path.normpath(files[0]))
+        self.assertEqual(len(tip), 11, "ilk 10 yol + kalan sayısı")
+        self.assertEqual(tip[-1], "+2")

@@ -8,11 +8,12 @@ import threading
 import time
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
-    QLabel, QMainWindow, QProgressBar, QPushButton,
+    QLabel, QMainWindow, QMenu, QProgressBar, QPushButton,
     QScrollArea, QSizeGrip, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -53,6 +54,7 @@ from .message_box import InputDialog, MessageBox, configure as configure_message
 from .path_label import ElidedPathLabel
 from .preview_dialog import PreviewDialog
 from .queue_panel import QueuePanel, override_values, trim_fraction
+from .screen_refit import ScreenRefitter
 from .settings_dialog import SettingsDialog
 from .title_bar import TitleBar
 from .trim_dialog import TrimDialog
@@ -204,8 +206,12 @@ class MainWindow(QMainWindow):
         self._pending_update = None          # (sürüm, adres, notlar, zorunlu, boyut, sağlama toplamı): sunulmuş, kurulmamış
         self._auto_update_timer = None
         self._pending_install = None         # indirilmiş paket: sıkıştırma bitince kurulacak
-        # "Şimdi Güncelle" denip pencere kapatıldı: paket, iş iptal edilse de iş bitince kurulur
+        # Kullanıcı kurulumu istedi ("Şimdi Güncelle" / "İş Bitince Güncelle", ya da indirirken pencereyi kapattı):
+        # paket, iş durdurulsa da iş bitince kurulur (kuyrukta dosya kalmadıysa ve başka pencere açık değilse)
         self._install_when_ready = False
+        # İş sürerken "Şimdi Güncelle" onaylandı: sıkıştırma durduruluyor, durunca (kuyruk sorulmadan) kurulur
+        self._install_now = False
+        self._job_finishing = False          # _on_job_finished sürerken: işçi hâlâ çalışıyor görünse de iş bitti
         self._update_requested = False       # süren/son indirmeyi kullanıcı başlattı ("Şimdi Güncelle"), otomatik değil
         self._pending_install_version = ""   # bekleyen paketin sürümü (daha yenisi çıkınca eski paket kurulmaz)
         self._dl_version = ""                # indirilen/indirilecek sürüm
@@ -249,6 +255,8 @@ class MainWindow(QMainWindow):
         self.resize(*self._default_window_size())
         self.setMinimumSize(860, 560)  # while a job runs the content needs ~545 px of height
         self._restore_geometry()
+        # Ekran düzeni / ölçek değişince (ekran ekle-çıkar, "Ekranları genişlet" geri alındı, RDP) yeni ekrana oturur
+        self.screen_refitter = ScreenRefitter(self, after_refit=self._after_screen_refit)
         self.setAcceptDrops(True)  # dosya pencerenin herhangi bir yerine bırakılabilir (bırakma alanı vurgulanır)
 
         icon = QIcon(resource_path("assets", "icons", "app_icon.png"))
@@ -714,6 +722,15 @@ class MainWindow(QMainWindow):
         head.addWidget(self.overall_label, 1)
         head.addWidget(self.result_chips, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addStretch(0)
+        # İş sürerken kurulum bekliyorsa: "↑ Güncelleme hazır · iş bitince kurulacak" (tıklayınca Şimdi Kur / Ertele)
+        self.update_wait_chip = QPushButton()
+        self.update_wait_chip.setObjectName("update_wait_chip")
+        self.update_wait_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_wait_chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.update_wait_chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.update_wait_chip.clicked.connect(self._show_update_wait_menu)
+        self.update_wait_chip.hide()
+        head.addWidget(self.update_wait_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         prog.addLayout(head)
         prog.addWidget(self.overall)
 
@@ -1037,6 +1054,7 @@ class MainWindow(QMainWindow):
         self.drop.retranslate(self.lang)
         self.queue.retranslate(self.lang)
         self._update_queue_actions()
+        self._refresh_update_busy()  # "iş bitince kurulacak" baloncuğu ve ↑ ipucu yeni dilde
         if self.tray:
             self.tray.retranslate(self.lang)
         self.out_btn.setText(t("output_change", self.lang))
@@ -1223,6 +1241,24 @@ class MainWindow(QMainWindow):
         toast = getattr(self, "toast", None)
         if toast is not None and toast.is_showing():
             QTimer.singleShot(0, self._reposition_toast)  # yerleşim çapayı yeniden boyutlandırdıktan sonra
+
+    def _after_screen_refit(self) -> None:
+        """Ekran düzeni / ölçek değişti (bkz. `screen_refit`): yuvarlak köşe maskesi yeni ölçekte yeniden kurulur. Aynı
+        bölge verilince Qt yerel maskeyi yenilemez; eski ölçekteki maske pencereyi kırpık ve kaymış gösteriyor, kalan
+        bölgede masaüstü görünüyordu. Başlık düğmesi, boyut tutamacı ve kapsül de yeni boyuta yerleşir."""
+        self.clearMask()
+        host = getattr(self, "chrome", None)
+        if host is not None:
+            host.clearMask()
+        self._apply_round_mask()
+        if hasattr(self, "title_bar"):
+            self.title_bar.set_maximized(self.isMaximized())
+        if hasattr(self, "_grip"):
+            self._grip.setVisible(not self.isMaximized())
+            self._grip.move(self.width() - 16, self.height() - 16)
+        toast = getattr(self, "toast", None)
+        if toast is not None and toast.is_showing():
+            self._reposition_toast()
 
     def _reposition_toast(self):
         toast = getattr(self, "toast", None)
@@ -1461,12 +1497,15 @@ class MainWindow(QMainWindow):
             self._update_queue_actions()
             return
         names = [os.path.basename(p.rstrip("\\/")) or p for p in self.sources]
+        # Satırda ad, üzerine gelince tam yol (çok kaynakta ilk 10 yol + kalan sayısı).
+        paths = [os.path.normpath(p) for p in self.sources]
+        tip = "\n".join(paths[:10]) + (f"\n+{len(paths) - 10}" if len(paths) > 10 else "")
         if len(names) == 1:
-            self.drop.set_status(names[0])
+            self.drop.set_status(names[0], tip)
         elif len(names) <= 3:
-            self.drop.set_status(" · ".join(names))
+            self.drop.set_status(" · ".join(names), tip)
         else:
-            self.drop.set_status(f"{names[0]} · {names[1]} +{len(names) - 2}")
+            self.drop.set_status(f"{names[0]} · {names[1]} +{len(names) - 2}", tip)
         self.drop.set_folder_open_visible(any(os.path.isdir(p) for p in self.sources))
         self._preview_queue(reset_type=True)
         self._update_queue_actions()
@@ -1830,6 +1869,9 @@ class MainWindow(QMainWindow):
         self.worker.finished_job.connect(self._on_job_finished)
         self.worker.start()
         self._update_queue_actions()
+        # Yeni iş başladı: önceki "şimdi kur" onayı bu işi durdurmaz (kurulum artık bu iş bitince)
+        self._install_now = False
+        self._refresh_update_busy(True)
 
     def _on_progress(self, done: int, total: int):
         self._progress_done = done
@@ -1954,26 +1996,40 @@ class MainWindow(QMainWindow):
         self.open_when_done.hide()
         saved = (b_in - b_out) if (b_in > 0 and ok > 0) else 0
         self._announce_job_finished(bool(cancelled), int(fail or 0), saved)
-        # Zorunlu güncelleme, iş iptal edilmiş olsa bile atlanmaz (eskiden `not cancelled`
-        # koşulu zorunlu kurulumu/diyaloğu sessizce atlıyordu).
-        pending_install = getattr(self, "_pending_install", None)
-        requested = bool(pending_install and self._install_when_ready and self.update_dialog is None)
-        deferred = bool(self._pending_install_deferred) and not self._pending_install_mandatory
-        if not deferred and (requested or should_install_pending(bool(pending_install), bool(cancelled),
-                                                                 self._pending_install_mandatory)):
-            self._pending_install = None
-            self._pending_install_mandatory = False
-            self._begin_install(pending_install, check_busy=False)  # iş az önce bitti (işçi iş parçacığı henüz çıkmamış olabilir)
-            return
-        if getattr(self, "_pending_install", None) and self.update_dialog is not None:
-            # İsteğe bağlı paket inmiş, iş iptal edildi: kendiliğinden kurulmaz; pencere "bekliyor"da kalıp kullanıcıyı
-            # çıkışsız bırakmasın ("Şimdi Güncelle" yeniden indirmeden kurar, "Daha Sonra" erteler).
-            self.update_dialog.show_ready()
-        pending_mandatory = bool(self._pending_update and self._pending_update[3])
-        # İsteğe bağlı güncelleme için pop-up yok: Ayarlar'daki düğme ve tepsi satırı durur; zorunlu olan arka planda indirilip
-        # kurulur. `_pending_update` SİLİNMEZ: indirme başarısız olursa düğme/tepsi satırı yeniden denemek için çalışsın.
-        if pending_mandatory and should_show_pending_update(bool(self._pending_update), bool(cancelled), pending_mandatory):
-            self._begin_silent_update(self._pending_update, mandatory=True)
+        # İşçi iş parçacığı sinyalden hemen sonra hâlâ "çalışıyor" görünebilir: bu çağrı boyunca iş bitmiş sayılır.
+        self._job_finishing = True
+        try:
+            self._refresh_update_busy(False)
+            # Zorunlu güncelleme, iş iptal edilmiş olsa bile atlanmaz (eskiden `not cancelled`
+            # koşulu zorunlu kurulumu/diyaloğu sessizce atlıyordu).
+            pending_install = getattr(self, "_pending_install", None)
+            deferred = bool(self._pending_install_deferred) and not self._pending_install_mandatory
+            if pending_install and not deferred:
+                # İş az önce bitti (işçi iş parçacığı henüz çıkmamış olabilir): check_busy=False.
+                if self._install_now:
+                    mode = {"force": True}        # "Şimdi Güncelle" onaylanmıştı: kuyrukta kalanlar sorulmaz
+                elif self._install_when_ready:
+                    mode = {"after_job": True}    # "İş Bitince Güncelle": yalnızca uygulama boştaysa yeniden başlar
+                elif should_install_pending(True, bool(cancelled), self._pending_install_mandatory):
+                    mode = {}
+                else:
+                    mode = None
+                if mode is not None:
+                    self._pending_install = None
+                    self._pending_install_mandatory = False
+                    self._begin_install(pending_install, check_busy=False, **mode)
+                    return
+            if getattr(self, "_pending_install", None) and self.update_dialog is not None:
+                # İsteğe bağlı paket inmiş, iş iptal edildi: kendiliğinden kurulmaz; pencere "bekliyor"da kalıp kullanıcıyı
+                # çıkışsız bırakmasın ("Şimdi Güncelle" yeniden indirmeden kurar, "Daha Sonra" erteler).
+                self.update_dialog.show_ready()
+            pending_mandatory = bool(self._pending_update and self._pending_update[3])
+            # İsteğe bağlı güncelleme için pop-up yok: Ayarlar'daki düğme ve tepsi satırı durur; zorunlu olan arka planda indirilip
+            # kurulur. `_pending_update` SİLİNMEZ: indirme başarısız olursa düğme/tepsi satırı yeniden denemek için çalışsın.
+            if pending_mandatory and should_show_pending_update(bool(self._pending_update), bool(cancelled), pending_mandatory):
+                self._begin_silent_update(self._pending_update, mandatory=True)
+        finally:
+            self._job_finishing = False
 
     def _announce_job_finished(self, cancelled: bool, failed: int, saved: int) -> None:
         """İş bitti: görev çubuğu durumu, pencere arkadaysa görev çubuğunda yanıp sönme, kazanılan yerle bildirim.
@@ -2178,7 +2234,9 @@ class MainWindow(QMainWindow):
         self._pending_install_version = ""
         self._pending_install_deferred = False
         self._install_when_ready = False
+        self._install_now = False
         self.installer.cleanup()
+        self._refresh_update_busy()
 
     def _notify_silent_failure(self, err: str):
         """Arka plan güncellemesi başarısız: pop-up yok; günlük + tepsi balonu (düğme yeniden denemek için durur)."""
@@ -2198,8 +2256,10 @@ class MainWindow(QMainWindow):
         dialog.update_deferred.connect(self._on_update_declined)
         dialog.update_cancelled.connect(self._cancel_update_download)
         dialog.update_backgrounded.connect(self._background_update_download)
+        dialog.install_now_requested.connect(self._request_install_now)
         dialog.finished.connect(lambda *_args, d=dialog: self._on_update_dialog_closed(d))
         self.update_dialog = dialog
+        dialog.set_busy(self._job_running(), stopping=self._install_now)  # iş sürüyorsa: İş Bitince Güncelle · Şimdi Güncelle
         # Pencere, arka planda (sessiz) sürmekte olan bir indirme/kurulumun ortasında açılmış olabilir.
         if self._installing:
             dialog.show_installing()
@@ -2242,10 +2302,13 @@ class MainWindow(QMainWindow):
         return bool(self._installing or self._download_active())
 
     def _on_update_accepted(self):
-        """Pencerede "Şimdi Güncelle" / "Tekrar dene": kullanıcı istedi (önceki "Daha Sonra" geçersiz)."""
+        """Pencerede birincil düğme: "Şimdi Güncelle" (iş yokken) / "İş Bitince Güncelle" (iş sürerken) / "Tekrar dene".
+        Kullanıcı istedi (önceki "Daha Sonra" geçersiz): iş sürüyorsa indirilir ve iş bitince kurulur."""
         self._update_requested = True
         self._pending_install_deferred = False
+        self._install_when_ready = True
         self._start_download()
+        self._refresh_update_busy()
 
     def _start_download(self):
         """Güncellemeyi indirmeye başla (Şimdi Güncelle / Tekrar dene / otomatik). Aynı anda tek indirme."""
@@ -2287,30 +2350,46 @@ class MainWindow(QMainWindow):
             self._pending_install_version = self._dl_version
             if self.update_dialog:
                 self.update_dialog.show_waiting_for_job()
+            self._refresh_update_busy()
             return
-        self._begin_install(path)
+        self._begin_install(path, force=self._install_now)
 
-    def _begin_install(self, path: str, check_busy: bool = True):
-        """Paket hazır: kurulumu arka planda başlat. Kurulumdan hemen önce meşguliyet YENİDEN denetlenir (sıkıştırma
-        başladıysa kurma, bitmesini bekle). `check_busy=False`: iş az önce bittiği bilinen çağıran (işçi iş parçacığı
-        sinyali yayınladıktan hemen sonra hâlâ "çalışıyor" görünebilir)."""
+    def _begin_install(self, path: str, check_busy: bool = True, *, force: bool = False, after_job: bool = False):
+        """Paket hazır: kurulumu arka planda başlat. Sıkıştırma sürerken ASLA kurulmaz: kurulumdan hemen önce meşguliyet
+        YENİDEN denetlenir (sıkıştırma başladıysa kurma, bitmesini bekle). `check_busy=False`: iş az önce bittiği bilinen
+        çağıran (işçi iş parçacığı sinyali yayınladıktan hemen sonra hâlâ "çalışıyor" görünebilir).
+
+        Yeniden başlatma kullanıcının işini kaybettirecekse (kuyrukta sırası gelmemiş dosya, başka açık pencere) paket
+        bekletilir. `after_job`: "İş Bitince Güncelle" — güncelleme penceresi açık olsa da bu denetim yapılır (pencere
+        "Şimdi Güncelle"ye döner). `force`: kullanıcı işi durdurup şimdi kurmayı onayladı; denetim yapılmaz."""
         if check_busy and self._job_running():
             self._pending_install = path
             self._pending_install_mandatory = self._upd_mandatory
             self._pending_install_version = self._dl_version
             if self.update_dialog:
                 self.update_dialog.show_waiting_for_job()
+            self._refresh_update_busy()
             return
-        if self.update_dialog is None and not self._upd_mandatory and self._install_would_interrupt():
-            # Pencere kapalı (kullanıcı başka işe geçti): yeniden başlatma açık bir pencereyi (Ayarlar, önizleme) ya da
-            # kuyrukta sırası bekleyen dosyaları kaybettirirdi. Paket hazır bekler; bildirime / ↑ düğmesine tıklayınca kurulur.
+        interrupt = False
+        if not force and not self._upd_mandatory:
+            interrupt = (after_job or self.update_dialog is None) and self._install_would_interrupt()
+        if interrupt:
+            # Kullanıcı başka işe geçti: yeniden başlatma açık bir pencereyi (Ayarlar, önizleme) ya da kuyrukta sırası
+            # bekleyen dosyaları kaybettirirdi. Paket hazır bekler; pencere açıksa "Şimdi Güncelle" (yeniden indirmeden)
+            # kurar, değilse bildirime / ↑ düğmesine tıklayınca kurulur.
             self._pending_install = path
             self._pending_install_mandatory = False
             self._pending_install_version = self._dl_version
-            self._notify_update_ready()
+            if self.update_dialog is not None:
+                self.update_dialog.show_ready()
+            else:
+                self._notify_update_ready()
+            self._refresh_update_busy()
             return
         self._install_when_ready = False
+        self._install_now = False
         self._installing = True
+        self._refresh_update_busy()
         visible = self.isVisible() and not self.isMinimized()
         self.installer.install_update(path, visible=visible, old_version=VERSION)
 
@@ -2346,6 +2425,8 @@ class MainWindow(QMainWindow):
         log_info(f"Güncelleme başarısız: {message}")
         self._download_wanted = False
         self._install_when_ready = False
+        self._install_now = False
+        self._refresh_update_busy()
         if self.update_dialog is not None:
             self.update_dialog.show_error(message)
         else:
@@ -2357,11 +2438,13 @@ class MainWindow(QMainWindow):
 
     def _defer_update(self):
         self._install_when_ready = False
+        self._install_now = False
         if self._pending_install and not self._pending_install_mandatory:
             self._pending_install_deferred = True  # inmiş paket bir sonraki iş bitince kendiliğinden kurulmasın
         if self._pending_update:
             self.config.set("declined_update_version", self._pending_update[0])
             self._sync_update_indicators()
+        self._refresh_update_busy()
 
     def _background_update_download(self):
         """İndirme sürerken pencere kapatıldı (Esc / X): indirme sürer, bitince kurulur (sıkıştırma varsa bitince);
@@ -2371,12 +2454,13 @@ class MainWindow(QMainWindow):
         self._install_when_ready = bool(self._update_requested)
 
     def _install_would_interrupt(self) -> bool:
-        """Kurulum şimdi uygulamayı yeniden başlatsa kullanıcının işi kaybolur mu: açık bir pencere ya da kuyrukta sırası
-        bekleyen (henüz sıkıştırılmamış) dosya. Biten işin satırları sayılmaz."""
-        if QApplication.activeModalWidget() is not None:
+        """Kurulum şimdi uygulamayı yeniden başlatsa kullanıcının işi kaybolur mu: açık bir pencere (güncelleme penceresinin
+        kendisi sayılmaz) ya da kuyrukta sırası bekleyen / durdurulan işte yarım kalan dosya. Biten satırlar sayılmaz."""
+        modal = QApplication.activeModalWidget()
+        if modal is not None and modal is not self.update_dialog:
             return True
         try:
-            return any(self.queue.status_of(p) == "wait" for p in self.queue.paths())
+            return any(self.queue.status_of(p) in ("wait", "cancel") for p in self.queue.paths())
         except Exception:  # noqa: BLE001
             return False
 
@@ -2393,6 +2477,127 @@ class MainWindow(QMainWindow):
         self._defer_update()
         self.installer.cancel_download()
         self.installer.cleanup()
+        self._refresh_update_busy()
+
+    # ------------------------------------------------------------------ iş sürerken güncelleme
+    def _install_queued(self) -> bool:
+        """Bir kurulum işin bitmesini bekliyor mu: paket inmiş (ertelenmemiş) ya da kullanıcının/zorunlu güncellemenin
+        indirmesi sürüyor (bitince iş beklenecek)."""
+        if self._installing:
+            return False
+        if self._pending_install and not self._pending_install_deferred:
+            return True
+        return self._download_active() and bool(self._install_when_ready or self._install_now or self._upd_mandatory)
+
+    def _refresh_update_busy(self, busy: bool | None = None) -> None:
+        """İş başladı/bitti ya da kurulum durumu değişti: açık güncelleme penceresi (düğmeler, bilgi satırı), ilerleme
+        satırındaki "iş bitince kurulacak" baloncuğu ve başlıktaki ↑ ipucu aynı durumu göstersin."""
+        if getattr(self, "_quitting", False):
+            return
+        if busy is None:
+            busy = self._job_running() and not getattr(self, "_job_finishing", False)
+        busy = bool(busy)
+        dialog = getattr(self, "update_dialog", None)
+        if dialog is not None:
+            dialog.set_busy(busy, stopping=self._install_now)
+        chip = getattr(self, "update_wait_chip", None)
+        if chip is None:
+            return
+        waiting = busy and self._install_queued()
+        text = ""
+        if waiting:
+            if self._install_now:
+                key = "update_wait_stopping"
+            elif self._pending_install:
+                key = "update_wait_ready"
+            else:
+                key = "update_wait_downloading"
+            text = t(key, self.lang)
+            chip.setText(f"↑  {text}")
+            chip.setToolTip(t("update_wait_tip", self.lang))
+        chip.setVisible(waiting)
+        setter = getattr(self.title_bar, "set_update_note", None)
+        if setter is not None:
+            setter(text)
+
+    def _build_update_wait_menu(self) -> QMenu:
+        """Baloncuğun menüsü: Şimdi Kur… (sıkıştırmayı durdurmayı sorar) · Kurulumu Ertele (zorunluda yok) · Ayrıntılar…"""
+        menu = QMenu(self)
+        if not self._install_now:
+            menu.addAction(t("update_wait_install_now", self.lang), self._request_install_now)
+        if not (self._upd_mandatory or self._pending_install_mandatory):
+            menu.addAction(t("update_wait_postpone", self.lang), self._postpone_waiting_install)
+        menu.addSeparator()
+        menu.addAction(t("update_wait_details", self.lang), self.show_pending_update)
+        return menu
+
+    def _show_update_wait_menu(self) -> None:
+        menu = self._build_update_wait_menu()
+        chip = self.update_wait_chip
+        menu.exec(chip.mapToGlobal(chip.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def _confirm_stop_for_update(self, parent=None) -> bool:
+        """"Şimdi Güncelle" iş sürerken: sıkıştırma durdurulsun mu? (varsayılan ve Esc: Vazgeç)"""
+        box = MessageBox(parent or self)
+        box.setIcon(MessageBox.Icon.Question)
+        box.setWindowTitle(t("update_stop_title", self.lang))
+        box.setText(t("update_stop_text", self.lang))
+        yes = box.addButton(t("update_stop_yes", self.lang), MessageBox.ButtonRole.AcceptRole)
+        no = box.addButton(t("update_stop_no", self.lang), MessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec()
+        if sip.isdeleted(box):  # alttaki pencere beklerken kapandı: hiçbir şey seçilmedi
+            return False
+        chosen = box.clickedButton() is yes
+        box.deleteLater()
+        return chosen
+
+    def _request_install_now(self) -> None:
+        """Pencerenin ikincil "Şimdi Güncelle" / "Şimdi Kur" düğmesi ya da baloncuktaki "Şimdi Kur…". İş sürüyorsa önce
+        sorulur; evet denirse sıkıştırma temizce durdurulur (biten dosyalar kalır) ve durur durmaz kurulur. Sorulmadan
+        hiçbir iş kesilmez."""
+        if self._installing or not self._upd:
+            return
+        dialog = self.update_dialog
+        if not self._job_running():
+            # İş bu arada bitti: soru yok, birincil "Şimdi Güncelle" ile aynı
+            if dialog is not None and dialog.state in (UpdateDialog.IDLE, UpdateDialog.ERROR):
+                dialog.show_downloading()
+            self._on_update_accepted()
+            return
+        if not self._pending_install and not self._download_active():
+            ok, message = self.installer.preflight()  # kurulamayacaksa iş boşuna durdurulmasın
+            if not ok:
+                self._update_failed(message)
+                return
+        if not self._confirm_stop_for_update(dialog):
+            return  # Vazgeç: iş sürer, pencere olduğu gibi kalır
+        log_info("Kullanıcı onayladı: sıkıştırma durdurulup güncelleme kurulacak")
+        self._install_now = True
+        self._install_when_ready = True
+        self._update_requested = True
+        self._pending_install_deferred = False
+        if self.worker is not None and self.worker.isRunning() and not self._stopping:
+            self._start_stop()  # Durdur ile aynı yol (düğme "Durduruluyor…", görev çubuğu sarı)
+        if not self._pending_install and not self._download_active():
+            dialog = self.update_dialog
+            if dialog is not None and dialog.state in (UpdateDialog.IDLE, UpdateDialog.ERROR):
+                dialog.show_downloading()
+            self._start_download()
+        elif self._pending_install and self.update_dialog is not None:
+            self.update_dialog.show_waiting_for_job()
+        self._refresh_update_busy()
+
+    def _postpone_waiting_install(self) -> None:
+        """Baloncuktaki "Kurulumu Ertele": iş bitince kurulmaz ("Daha Sonra" ile aynı; ↑ ve tepsi satırı kalır).
+        İndirme sürüyorsa durdurulur (İptal ile aynı), inmiş paket saklanır."""
+        if self._download_active():
+            self._cancel_update_download()
+        else:
+            self._defer_update()
+        self._refresh_update_busy()
 
     def show_updated_notice(self, old_version: str = ""):
         """Güncellemeden sonra yeni sürüm açıldı (`--updated <eski>`): "vX sürümüne güncellendi" bildirimi."""

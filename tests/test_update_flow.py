@@ -131,7 +131,8 @@ class UpdateDialogTests(ModalGuard, unittest.TestCase):
         self.assertIsNotNone(buttons)
         order = [buttons.itemAt(i).widget() for i in range(buttons.count())]
         self.assertIsNone(order[0], "önce esnek boşluk: düğmeler sağa yaslı")
-        self.assertEqual(order[1:], [dialog.cancel_btn, dialog.later_btn, dialog.close_btn, dialog.update_btn])
+        self.assertEqual(order[1:], [dialog.cancel_btn, dialog.later_btn, dialog.close_btn, dialog.now_btn, dialog.update_btn],
+                         "iş sürerken çıkan ikincil Şimdi Güncelle birincilin hemen solunda")
         self.app.processEvents()
         self.assertLess(dialog.later_btn.geometry().right(), dialog.update_btn.geometry().left())
         dialog.update_btn.click()  # indirme: yalnızca İptal, o da sağda (eskiden en soldaydı)
@@ -504,7 +505,7 @@ class MainWindowUpdateIntegrationTests(ModalGuard, unittest.TestCase):
         dialog = SettingsDialog(self.w.config, "", "", self.w, updater=updater, theme=self.w.theme)
         self.addCleanup(lambda d=dialog: (d.setModal(False), d.hide(), destroy(d)))
         dialog.open()  # _open_settings gibi kalıcı (modal); exec() testi bekletirdi
-        dialog.nav_buttons[1].click()  # Güncellemeler sekmesi: düğme ve durum satırı bu sayfada
+        dialog.nav_buttons[dialog.PAGE_ABOUT].click()  # Hakkında > Güncellemeler: düğme ve durum satırı bu sayfada
         self.app.processEvents()
         return dialog
 
@@ -857,8 +858,9 @@ class MainWindowUpdateIntegrationTests(ModalGuard, unittest.TestCase):
         self.w.worker = None
 
     def test_cancelled_compression_does_not_strand_the_dialog_in_waiting(self) -> None:
-        """E2E H5: isteğe bağlı paket sıkıştırma sürerken indi, iş İPTAL edildi: kendiliğinden kurulmaz ama pencere
-        "bekliyor"da (tek düğme Kapat) kalmamalı; "Şimdi Güncelle" yeniden indirmeden kurmalı."""
+        """E2E H5: paket sıkıştırma sürerken indi, iş DURDURULDU ve kuyrukta sıkıştırılmamış dosyalar kaldı: kendiliğinden
+        kurulmaz (yeniden başlatma kuyruğu kaybettirirdi) ama pencere "bekliyor"da (tek düğme Kapat) kalmamalı;
+        "Şimdi Güncelle" yeniden indirmeden kurmalı."""
         dialog = self._open_dialog()
         dialog.update_btn.click()
         self.w.worker = types.SimpleNamespace(isRunning=lambda: True, stop=lambda: None, wait=lambda *a: True)
@@ -866,6 +868,7 @@ class MainWindowUpdateIntegrationTests(ModalGuard, unittest.TestCase):
         self.assertEqual(dialog.state, UpdateDialog.WAITING)
         downloads = len(FakeDownload.instances)
 
+        self.w.queue.set_files(["C:/Videolar/a.mp4", "C:/Videolar/b.mp4"])  # durdurulan işin sırası gelmemiş dosyaları
         self.w._on_job_finished({"cancelled": True, "ok": 0, "skip": 0, "fail": 0})
         self.w.worker = None
         self.mock_install.assert_not_called()
@@ -885,6 +888,7 @@ class MainWindowUpdateIntegrationTests(ModalGuard, unittest.TestCase):
         self.w.worker = types.SimpleNamespace(isRunning=lambda: True, stop=lambda: None, wait=lambda *a: True)
         self.installer.download_complete.emit("C:/Temp/u.pkg")
         dialog.close_btn.click()  # bekleme penceresini kapat
+        self.w.queue.set_files(["C:/Videolar/a.mp4"])  # iş durduruldu, kuyrukta sırası gelmemiş dosya kaldı
         self.w._on_job_finished({"cancelled": True, "ok": 0, "skip": 0, "fail": 0})
         self.w.worker = None
         self.w.show_pending_update()

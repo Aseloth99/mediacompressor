@@ -51,6 +51,8 @@ class FakeWindow:
         self._pending_install_version = ""
         self._pending_install_deferred = False
         self._dl_version = ""
+        self._install_now = False
+        self._install_when_ready = False
         self.update_dialog = None
         # açık Ayarlar penceresi: bekleyen sürüm ona canlı iletilir
         settings_dialog = types.SimpleNamespace(show_pending_update=lambda v: self.calls.append(("settings", v)))
@@ -102,6 +104,9 @@ class FakeWindow:
 
     def _notify_silent_failure(self, message):
         self.calls.append(("balloon", message))
+
+    def _refresh_update_busy(self, busy=None):
+        pass  # pencere/baloncuk yok
 
 
 class OnUpdateAvailableTest(unittest.TestCase):

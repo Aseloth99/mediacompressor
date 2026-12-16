@@ -692,6 +692,7 @@ class MainWindowUpdateFlowTests(unittest.TestCase):
         window._pending_install_deferred = False
         window._pending_install_version = ""
         window._install_when_ready = False
+        window._install_now = False
         window._update_requested = False
         window._pending_update = None
         window._upd_mandatory = False

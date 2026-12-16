@@ -724,6 +724,27 @@ def _build(p: dict) -> str:
             font-weight: 700;
         }}
 
+        /* Ayarlar sayfaları (Lumina 1.3 düzeni, `settings_rows`): başlıklı gruplar = kart, her ayar bir satır (simge +
+           başlık + kısa açıklama + sağda kontrol), satırlar arasında ince çizgi. Satır içi zeminler saydam. */
+        QStackedWidget#settingsStack, QWidget#settings_page, QWidget#setting_group {{ background: transparent; }}
+        QFrame#setting_card {{
+            background-color: {p['raised']};
+            border: 1px solid {p['chip_border']};
+            border-radius: 8px;
+        }}
+        QFrame#setting_card QWidget#setting_row, QFrame#setting_card QFrame#setting_row,
+        QFrame#setting_card QLabel, QFrame#setting_card QCheckBox {{ background: transparent; }}
+        QFrame#row_divider {{ background-color: {p['chip_border']}; border: none; }}
+        QLabel#group_caption {{
+            color: {p['text']}; font-size: 13px; font-weight: 600; padding-left: 2px; background: transparent;
+        }}
+        QLabel#row_title {{ color: {p['text']}; font-size: 13px; font-weight: 600; }}
+        QLabel#row_desc, QLabel#row_value {{ color: {p['text_muted']}; font-size: 12px; }}
+        QLabel#feature_text {{ color: {p['text']}; font-size: 13px; }}
+        QLabel#about_name {{ color: {p['text']}; font-size: 16px; font-weight: 700; }}
+        QLabel#about_version {{ color: {p['text_muted']}; font-size: 13px; font-weight: 500; }}
+        QLabel#sidebar_version {{ color: {p['text_muted']}; font-size: 12px; background: transparent; }}
+
         /* Onay kutusu: FlexiKey / TransferTCP / Lumina ile aynı (18 px kutu, 5 px köşe, 1 px kenar, seçiliyken vurgu
            dolgu + beyaz tik; pasifte gri). Durum kuralları aynı özgüllükte, sıra önemli. */
         QCheckBox {{
@@ -1121,6 +1142,20 @@ def _build(p: dict) -> str:
             color: {p['text_muted']};
             font-size: 9pt;
             min-height: 1.45em;
+        }}
+        QLabel#update_busy_line {{
+            color: {p['accent_text']};
+            font-weight: 600;
+        }}
+        QPushButton#update_wait_chip {{
+            background-color: {p['accent_soft']};
+            color: {p['accent_text']};
+            border: 1px solid {p['accent']};
+            border-radius: 6px;
+            padding: 0px 10px;
+            font-size: 9pt;
+            font-weight: 600;
+            min-height: 22px;
         }}
 
         QMenu {{

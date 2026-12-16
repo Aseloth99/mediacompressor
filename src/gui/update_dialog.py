@@ -6,7 +6,13 @@ hemen solunda.
 
 Durumlar: IDLE (Daha Sonra / Şimdi Güncelle) -> DOWNLOADING (ilerleme + hız + İptal) -> INSTALLING (Kuruluyor…) ya da
 WAITING (sıkıştırma sürüyor, bitince kurulacak); hata olursa ERROR (kırmızı satır + Tekrar dene), pencere AÇIK kalır.
-İndirme sürerken Esc/X = indirmeyi iptal et ve kapat; kurulum başladıktan sonra pencere kapatılamaz.
+İndirme sürerken Esc/X pencereyi kapatır, indirme arka planda sürer (yalnızca İptal düğmesi iptal eder); kurulum
+başladıktan sonra pencere kapatılamaz.
+
+Sıkıştırma sürerken (``set_busy``) pencere canlı olarak değişir: birincil düğme "İş Bitince Güncelle" olur (indirir, iş
+bitince kurar), yanında ikincil "Şimdi Güncelle" çıkar (``install_now_requested``: ana pencere önce sıkıştırmayı
+durdurmayı sorar), üstte "Sıkıştırma sürüyor…" satırı görünür. Paket inmiş ve iş bekleniyorsa (WAITING) ikincil düğme
+"Şimdi Kur"dur. İş yokken pencere eskisi gibidir: Daha Sonra · Şimdi Güncelle.
 """
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -51,6 +57,8 @@ class UpdateDialog(ChromeDialog):
     # İndirme sürerken Esc / X: pencere kapanır, indirme arka planda sürer (bitince kurulur). Eskiden bu da iptaldi;
     # kullanıcı pencereyi kapatınca indirmenin kesildiğini fark etti.
     update_backgrounded = pyqtSignal()
+    # İş sürerken ikincil "Şimdi Güncelle" / "Şimdi Kur": ana pencere onay sorar, evetse işi durdurup kurar.
+    install_now_requested = pyqtSignal()
 
     def __init__(
         self, version: str, release_notes: str, is_mandatory: bool = False,
@@ -62,6 +70,8 @@ class UpdateDialog(ChromeDialog):
         self.is_mandatory = is_mandatory
         self.state = self.IDLE
         self._cancel_requested = False
+        self.busy = False       # sıkıştırma sürüyor (ana pencere set_busy ile canlı bildirir)
+        self.stopping = False   # kullanıcı "Şimdi Güncelle"yi onayladı: sıkıştırma duruyor, ardından kurulacak
         self.setWindowTitle(t("update_dialog_title", self.lang))
         self.setMinimumWidth(520)  # yükseklik yerleşimden gelir: sabit asgari yükseklik hata/notlar uzayınca kırpardı
         self.resize(560, 500)
@@ -102,6 +112,13 @@ class UpdateDialog(ChromeDialog):
         self.notes.setMinimumHeight(110)
         _set_notes(self.notes, release_notes, t("update_notes_default", self.lang))
         layout.addWidget(self.notes, 1)
+
+        # İş sürerken: "Sıkıştırma sürüyor: güncelleme iş bitince kurulur." (ya da "durduruluyor…")
+        self.busy_line = QLabel()
+        self.busy_line.setObjectName("update_busy_line")
+        self.busy_line.setWordWrap(True)
+        self.busy_line.setVisible(False)
+        layout.addWidget(self.busy_line)
 
         self.progress_bar = SmoothProgressBar()
         self.progress_bar.setMinimumHeight(18)
@@ -154,6 +171,11 @@ class UpdateDialog(ChromeDialog):
         self.close_btn.setAutoDefault(False)
         self.close_btn.clicked.connect(self.reject)
         buttons.addWidget(self.close_btn)
+        # İkincil: yalnızca iş sürerken ("Şimdi Güncelle" / paket hazırsa "Şimdi Kur"); birincilin hemen solunda
+        self.now_btn = QPushButton(t("update_now", self.lang))
+        self.now_btn.setAutoDefault(False)
+        self.now_btn.clicked.connect(self._on_install_now)
+        buttons.addWidget(self.now_btn)
         self.update_btn = QPushButton(t("update_now", self.lang))
         self.update_btn.setProperty("class", "primary")
         self.update_btn.setDefault(True)
@@ -167,17 +189,36 @@ class UpdateDialog(ChromeDialog):
     def _set_state(self, state: str) -> None:
         self.state = state
         idle, error = state == self.IDLE, state == self.ERROR
-        downloading = state == self.DOWNLOADING
+        downloading, waiting = state == self.DOWNLOADING, state == self.WAITING
+        busy = self.busy and state != self.INSTALLING
         self.cancel_btn.setVisible(downloading)
         self.later_btn.setVisible((idle or error) and not self.is_mandatory)
         self.update_btn.setVisible(idle or error)
-        self.update_btn.setText(t("update_retry" if error else "update_now", self.lang))
-        self.close_btn.setVisible(state == self.WAITING)
+        if error:
+            self.update_btn.setText(t("update_retry", self.lang))
+        else:
+            self.update_btn.setText(t("update_after_job" if busy else "update_now", self.lang))
+        self.close_btn.setVisible(waiting)
+        # İkincil "Şimdi Güncelle" / "Şimdi Kur": iş sürerken ve henüz onaylanmamışken (durduruluyorsa yok)
+        self.now_btn.setVisible(busy and not self.stopping and (idle or downloading or waiting))
+        self.now_btn.setText(t("update_install_now" if waiting else "update_now", self.lang))
+        if waiting:
+            self.status_label.setText(t("update_stopping_line" if self.stopping else "msg_install_after_done", self.lang))
+        self.busy_line.setText(t("update_stopping_line" if self.stopping else "update_busy_line", self.lang))
+        self.busy_line.setVisible(busy and (idle or downloading))
         self.progress_bar.setVisible(downloading)
         self.progress_label.setVisible(downloading)
         self.background_hint.setVisible(downloading)
         self.status_label.setVisible(state in (self.INSTALLING, self.WAITING))
         self.error_box.setVisible(error)
+
+    def set_busy(self, busy: bool, stopping: bool = False) -> None:
+        """Sıkıştırma başladı/bitti (ya da durduruluyor): düğmeler ve bilgi satırı canlı değişir, durum aynı kalır."""
+        busy, stopping = bool(busy), bool(busy and stopping)
+        if (busy, stopping) == (self.busy, self.stopping):
+            return
+        self.busy, self.stopping = busy, stopping
+        self._set_state(self.state)
 
     def _on_update(self):
         self.show_downloading()
@@ -194,13 +235,14 @@ class UpdateDialog(ChromeDialog):
         self._set_state(self.INSTALLING)
 
     def show_waiting_for_job(self) -> None:
-        self.status_label.setText(t("msg_install_after_done", self.lang))
+        """Paket hazır, iş bitince kurulacak: Kapat (kurulum yine iş bitince) · iş sürüyorsa "Şimdi Kur"."""
         self._set_state(self.WAITING)
         self.close_btn.setFocus()
 
     def show_ready(self) -> None:
-        """Paket indirildi ama kurulum otomatik başlamayacak (sıkıştırma iptal edildi): kullanıcı "Şimdi Güncelle" ile
-        (yeniden indirmeden) kurabilir ya da "Daha Sonra" diyebilir; pencere çıkışsız kalmaz."""
+        """Paket indirildi ama kurulum otomatik başlamayacak (iş durduruldu, kuyrukta dosya kaldı): kullanıcı "Şimdi
+        Güncelle" ile (yeniden indirmeden) kurabilir ya da "Daha Sonra" diyebilir; pencere çıkışsız kalmaz."""
+        self.busy = self.stopping = False
         self._set_state(self.IDLE)
         self.update_btn.setFocus()
 
@@ -224,6 +266,10 @@ class UpdateDialog(ChromeDialog):
         if speed:
             text += f" — {speed}"
         self.progress_label.setText(text)
+
+    def _on_install_now(self):
+        """İkincil "Şimdi Güncelle" / "Şimdi Kur": yalnızca sorar; durumu uygulama değiştirir (Vazgeç denirse aynı kalır)."""
+        self.install_now_requested.emit()
 
     def _on_cancel(self):
         """İptal düğmesi (yalnızca indirme sürerken görünür): indirmeyi durdurur ve kapatır."""
