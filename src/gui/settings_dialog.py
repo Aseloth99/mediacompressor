@@ -13,14 +13,14 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.app_info import VERSION
-from ..utils import startup
+from ..utils import send_to, startup
 from ..utils.config import Config
 from ..utils.helpers import resource_path
 from ..utils.locales import AUTO_LANGUAGE, create_language_icon, get_active_language, get_app_name, language_choices, t
 from ..utils.remote_notice import SITE_URL
 from ..utils.theme_manager import ACCENTS, DEFAULT_ACCENT, _nav_colors, accent_label, fit_text_widgets
 from .chrome_dialog import ChromeDialog
-from .message_box import current_palette
+from .message_box import MessageBox, current_palette
 from .notice_bar import LinkLabel
 from .settings_icons import settings_icon
 from .settings_rows import (
@@ -158,6 +158,12 @@ class SettingsDialog(ChromeDialog):
         self.notify = QCheckBox(t("show_notifications", self.lang))
         self.notify.setChecked(bool(self.config.get("show_notifications", True)))
         system.add(CheckRow(self.notify, t("show_notifications_desc", self.lang)))
+        # Gezgin > Gönder > Medya Sıkıştırıcı (yalnızca Windows): seçili dosyaları tek tıkla kuyruğa ekler
+        self.send_to = None
+        if send_to.supported():
+            self.send_to = QCheckBox(t("send_to", self.lang))
+            self.send_to.setChecked(bool(self.config.get("send_to")) or send_to.installed() is not None)
+            system.add(CheckRow(self.send_to, t("send_to_desc", self.lang).format(app=get_app_name(self.lang))))
         layout.addWidget(system)
 
         # Kodlama: GPU ve FFmpeg (yalnızca bilgi)
@@ -463,4 +469,25 @@ class SettingsDialog(ChromeDialog):
             startup.add_to_startup(minimized=True)
         else:
             startup.remove_from_startup()
+        self._apply_send_to()
         self.accept()
+
+    def _apply_send_to(self) -> None:
+        """Gönder menüsü kısayolunu seçime göre oluşturur ya da siler (adı Kaydet anındaki arayüz dilinde)."""
+        if self.send_to is None:
+            return
+        wanted = self.send_to.isChecked()
+        if wanted == (send_to.installed() is not None):  # değişiklik yok: Gönder klasörüne dokunulmaz
+            self.config.set("send_to", wanted)
+            return
+        try:
+            if wanted:
+                lang = get_active_language(self.config)
+                send_to.install(get_app_name(lang), "MediaCompressor.App", t("send_to_desc", lang).format(
+                    app=get_app_name(lang)))
+            else:
+                send_to.remove()
+        except Exception as exc:  # noqa: BLE001 - kısayol yazılamadı (ör. klasör kilitli): ayar kapalı kalır
+            wanted = False
+            MessageBox.warning(self, get_app_name(self.lang), t("send_to_failed", self.lang).format(exc))
+        self.config.set("send_to", wanted)

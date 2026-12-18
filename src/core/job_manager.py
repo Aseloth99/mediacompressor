@@ -16,8 +16,15 @@ from PyQt6.QtCore import pyqtSignal
 
 from .app_info import OUTPUT_FOLDER_NAME
 from .atomic_output import CANCELLED, is_partial_name, sweep_partial_files
-from .image_compressor import IMAGE_EXTS, ImageCompressor
-from .video_compressor import VIDEO_EXTS, VideoCompressor, video_output_path
+from .image_compressor import (
+    FORMAT_ORIGINAL, IMAGE_EXTS, NOTE_EXIF_DROPPED, TARGET_IMAGE_TOO_SMALL, ImageCompressor, image_output_path,
+    normalize_format,
+)
+from .target_size import format_target
+from .video_compressor import (
+    TARGET_NO_DURATION, TARGET_NOT_REACHED, TARGET_TOO_SMALL, VIDEO_EXTS, VideoCompressor, target_error_bytes,
+    video_output_path,
+)
 from .workers import DaemonWorker
 from ..utils.config import FILE_TYPE_ALL, FILE_TYPE_IMAGES, FILE_TYPE_VIDEOS, normalize_file_type
 from ..utils.helpers import format_bytes, format_duration
@@ -43,21 +50,22 @@ JPEG_FALLBACK_EXTS = {".png", ".heic", ".heif"}
 KEPT_ORIGINAL_SUFFIX = " (Orijinal korundu)"
 
 
-def output_candidates(dst: str, ext: str) -> list[str]:
-    """Bu kaynak için çıktının yazılmış olabileceği tüm yollar."""
+def output_candidates(dst: str, ext: str, out_format=None) -> list[str]:
+    """Bu kaynak için çıktının yazılmış olabileceği tüm yollar. Resim biçimi seçildiyse (``out_format``) çıktı tam
+    olarak ``dst``'dir; "Orijinal"de PNG/HEIC kaynağın çıktısı .jpg de olabilir."""
     candidates = [dst]
-    if ext.lower() in JPEG_FALLBACK_EXTS:
+    if ext.lower() in JPEG_FALLBACK_EXTS and normalize_format(out_format) == FORMAT_ORIGINAL:
         candidates.append(str(Path(dst).with_suffix(".jpg")))
     return candidates
 
 
-def existing_output(dst: str, ext: str) -> str | None:
+def existing_output(dst: str, ext: str, out_format=None) -> str | None:
     """Tamamlanmış çıktının yolu; yoksa None.
 
     Çıktılar atomik yazıldığı için asıl adda bulunan dosya tamdır; yalnızca eski
     sürümlerden kalma 0 baytlık yarım dosyalar "mevcut" sayılmaz.
     """
-    for candidate in output_candidates(dst, ext):
+    for candidate in output_candidates(dst, ext, out_format):
         try:
             if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
                 return candidate
@@ -66,9 +74,9 @@ def existing_output(dst: str, ext: str) -> str | None:
     return None
 
 
-def output_exists(dst: str, ext: str) -> bool:
+def output_exists(dst: str, ext: str, out_format=None) -> bool:
     """Tamamlanmış bir çıktı var mı? (bkz. ``existing_output``)"""
-    return existing_output(dst, ext) is not None
+    return existing_output(dst, ext, out_format) is not None
 
 
 def image_worker_limit() -> int:
@@ -190,6 +198,7 @@ class JobWorker(DaemonWorker):
         super().__init__(parent)
         self.settings = settings
         self.cancel_event = threading.Event()
+        self._image_notes: dict[str, list[str]] = {}  # görsel -> kullanıcıya söylenecek durumlar (NOTE_*)
 
     def stop(self):
         self.cancel_event.set()
@@ -207,7 +216,22 @@ class JobWorker(DaemonWorker):
         """``ImageCompressor`` hata iletisinin ("Hata: ad — ayrıntı") ayrıntı kısmı; satırı dil kendisi kurar."""
         detail = str(result)
         prefix = f"Hata: {name} — "
-        return detail[len(prefix):] if detail.startswith(prefix) else detail
+        detail = detail[len(prefix):] if detail.startswith(prefix) else detail
+        if detail.startswith(TARGET_IMAGE_TOO_SMALL + ":"):
+            return self._t("err_target_image", target=format_target(target_error_bytes(detail)))
+        return detail
+
+    def _video_error(self, msg) -> str:
+        """Video hata iletisi; boyut hedefi iletileri arayüz dilinde."""
+        text = str(msg)
+        if text.startswith(TARGET_TOO_SMALL + ":"):
+            return self._t("err_target_too_small", target=format_target(int(self.settings.get("target_bytes") or 0)),
+                           minimum=format_target(target_error_bytes(text)))
+        if text.startswith(TARGET_NO_DURATION):
+            return self._t("err_target_no_duration")
+        if text.startswith(TARGET_NOT_REACHED + ":"):
+            return self._t("err_target_not_reached", target=format_target(int(self.settings.get("target_bytes") or 0)))
+        return text[:160]
 
     def _video_method(self, msg) -> str:
         """Kodek/donanım etiketi; "(Orijinal korundu)" eki dile çevrilir."""
@@ -216,6 +240,20 @@ class JobWorker(DaemonWorker):
         if text.endswith(suffix):
             return f"{text[:-len(suffix)]} ({self._t('log_original_kept')})"
         return text
+
+    def _log_fit(self, name: str, fit) -> None:
+        """Boyut hedefiyle kodlanan videonun planı: çözünürlük, kare hızı ve bit hızı (kayıtta görünsün)."""
+        if not isinstance(fit, dict):
+            return
+        parts = [f"{int(fit.get('video_kbps') or 0)} kbps"]
+        if fit.get("max_width"):
+            parts.insert(0, f"≤{int(fit['max_width'])} px")
+        if fit.get("fps"):
+            parts.append(f"{float(fit['fps']):g} fps")
+        self.log.emit(self._t(
+            "log_target_fit", name=name, target=format_target(int(fit.get("target_bytes") or 0)),
+            plan=" · ".join(parts), attempts=int(fit.get("attempts") or 1),
+        ))
 
     def _video_dst(self, natural: str, codec: str) -> str:
         """Video çıktı yolu (bkz. ``video_output_path``). Yeni ad başka bir kaynağın çıktısıysa (aynı klasörde
@@ -226,11 +264,28 @@ class JobWorker(DaemonWorker):
             dst = f"{root} ({ext[1:].lower()}).mp4"
         return dst
 
+    @property
+    def _image_format(self) -> str:
+        """Seçilen resim çıktı biçimi ("original" = kaynağınki)."""
+        return normalize_format(self.settings.get("image_format"))
+
+    def _planned_output(self, src: str, common: str, output_dir: str) -> str:
+        """Kaynağın doğal çıktı yolu; resim biçimi seçildiyse o biçimin uzantısıyla."""
+        natural = relative_output(src, common, output_dir)
+        if Path(src).suffix.lower() in IMAGE_EXTS:
+            return image_output_path(natural, self._image_format)
+        return natural
+
     def _plan_outputs(self, files: list[str], common: str, output_dir: str) -> None:
         """İş başında: her çıktı adının ilk sahibi (kuyruk sırasıyla) ve bu işte ayrılan adlar (bkz. ``_claim_output``)."""
         self._output_owner: dict[str, str] = {}
-        for f in files:
-            self._output_owner.setdefault(os.path.normcase(relative_output(f, common, output_dir)), f)
+        planned = [(f, self._planned_output(f, common, output_dir)) for f in files]
+        # Adı kendi adı olan kaynak (biçimi değişmeyen) sahibi olur, ör. WebP'ye çevirirken a.webp, a.png'den önce;
+        # ikisi de aynıysa kuyruk sırasıyla ilk gelen.
+        for own_name in (True, False):
+            for f, out in planned:
+                if (Path(out).suffix.lower() == Path(f).suffix.lower()) == own_name:
+                    self._output_owner.setdefault(os.path.normcase(out), f)
         self._reserved_outputs: set[str] = set()
         self._claimed_outputs: dict[str, str] = {}
 
@@ -258,12 +313,20 @@ class JobWorker(DaemonWorker):
             key = os.path.normcase(path)
             return key in reserved or owners.get(key, src) != src
 
+        fmt = self._image_format if ext.lower() in IMAGE_EXTS else FORMAT_ORIGINAL
+
         def taken(path: str) -> bool:
-            return any(busy(candidate) for candidate in output_candidates(path, ext))
+            return any(busy(candidate) for candidate in output_candidates(path, ext, fmt))
 
         if taken(dst):
             root, out_ext = os.path.splitext(dst)
-            if not busy(dst):  # yalnızca .jpg'ye dönüşen hâli başka bir kaynağın adı
+            # Biçim çevirisinde (a.png ve a.jpg ikisi de a.webp olur) ad, sahibinin uzantısı farklıysa kaynağın
+            # uzantısıyla ayrılır: "a (png).webp".
+            owner = owners.get(os.path.normcase(dst))
+            converted = fmt != FORMAT_ORIGINAL and out_ext.lower() != ext.lower() and (
+                owner is None or Path(owner).suffix.lower() != ext.lower()
+            )
+            if not busy(dst) or converted:  # yalnızca .jpg'ye dönüşen hâli ya da çevrilmiş adı başkasının
                 root = f"{root} ({ext.lstrip('.').lower()})"
                 candidate, number = root + out_ext, 2
             else:
@@ -271,7 +334,7 @@ class JobWorker(DaemonWorker):
             while taken(candidate):
                 candidate, number = f"{root} ({number}){out_ext}", number + 1
             dst = candidate
-        for candidate in output_candidates(dst, ext):
+        for candidate in output_candidates(dst, ext, fmt):
             reserved.add(os.path.normcase(candidate))
         claimed[src] = dst
         return dst
@@ -357,13 +420,20 @@ class JobWorker(DaemonWorker):
         s = self.settings
         first_size = os.path.getsize(src)
         res = self.file_setting(src, "image_res")
+        notes: list[str] = []
         success, result = ImageCompressor.compress(
             src, dst,
             max_width=res,
             max_height=res,
             fixed_quality=s.get("image_quality"),
             cancel_event=self.cancel_event,
+            out_format=self._image_format,
+            metadata=s.get("metadata") or "keep",
+            target_bytes=s.get("target_bytes") or None,
+            notes=notes,
         )
+        if notes:
+            self._image_notes[src] = notes  # paralel işçiler farklı anahtarlara yazar
         return success, result, first_size
 
     def _run_image_group(self, files: list[str], common: str, output_dir: str, stats: _Stats) -> None:
@@ -388,9 +458,9 @@ class JobWorker(DaemonWorker):
                     src = pending[0]
                     name = os.path.basename(src)
                     ext = Path(src).suffix.lower()
-                    natural = relative_output(src, common, output_dir)
+                    natural = self._planned_output(src, common, output_dir)
                     dst = self._claim_output(src, natural, ext)  # bellek beklemesinde tekrar sorulsa da aynı ad
-                    existing = existing_output(dst, ext)
+                    existing = existing_output(dst, ext, self._image_format)
                     if existing:
                         pending.popleft()
                         self.file_started.emit(src)
@@ -453,7 +523,13 @@ class JobWorker(DaemonWorker):
                     "log_image_done", done=stats.done, total=stats.total, name=name,
                     size_in=format_bytes(first_size), size_out=format_bytes(last_size), pct=self._pct(pct),
                 ))
-                self.file_done.emit(src, "ok", {"in": first_size, "out": last_size, "path": out_path})
+                info = {"in": first_size, "out": last_size, "path": out_path}
+                notes = getattr(self, "_image_notes", {}).pop(src, None)
+                if notes:
+                    info["notes"] = list(notes)
+                    if NOTE_EXIF_DROPPED in notes:
+                        self.log.emit(self._t("log_exif_dropped", name=name))
+                self.file_done.emit(src, "ok", info)
             elif result == CANCELLED:
                 self.file_done.emit(src, "cancel", None)
             else:
@@ -534,6 +610,8 @@ class JobWorker(DaemonWorker):
                             fps=self.file_setting(src, "fps"),
                             trim=self.file_setting(src, "trim"),
                             remove_audio=bool(self.file_setting(src, "remove_audio")),
+                            target_bytes=s.get("target_bytes") or None,
+                            metadata=s.get("metadata") or "keep",
                         )
                         elapsed = format_duration(time.time() - started, s.get("lang"))
                         if success:
@@ -544,19 +622,24 @@ class JobWorker(DaemonWorker):
                             stats.bytes_in += first_size
                             stats.bytes_out += last_size
                             pct = ((first_size - last_size) / first_size) * 100 if first_size else 0
+                            self._log_fit(name, getattr(video, "last_fit", None))
                             self.log.emit(self._t(
                                 "log_video_done", method=self._video_method(msg), name=name,
                                 size_in=format_bytes(first_size), size_out=format_bytes(last_size),
                                 pct=self._pct(pct), elapsed=elapsed,
                             ))
-                            self.file_done.emit(src, "ok", {"in": first_size, "out": last_size, "msg": msg, "path": out_path})
+                            done_info = {"in": first_size, "out": last_size, "msg": msg, "path": out_path}
+                            fit = getattr(video, "last_fit", None)
+                            if isinstance(fit, dict):
+                                done_info["fit"] = dict(fit)
+                            self.file_done.emit(src, "ok", done_info)
                         elif msg == CANCELLED:
                             self.log.emit(self._t("log_stopped"))
                             self.file_done.emit(src, "cancel", None)
                             break
                         else:
                             stats.fail += 1
-                            short = str(msg)[:160]
+                            short = self._video_error(msg)
                             self.log.emit(self._t("log_video_error", name=name, error=short))
                             self.file_done.emit(src, "fail", short)
                         self.file_progress.emit(src, 1.0)

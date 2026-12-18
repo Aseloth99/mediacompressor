@@ -24,6 +24,9 @@ PRESETS = [
 
 FPS_VALUES = [None, 60, 30, 25, 24]  # None = Orijinal
 
+# Üst veri seçimi (resim ve video): öğe verisi = ayar kimliği (bkz. video_compressor.metadata_args)
+METADATA_KEYS = ("keep", "strip_gps", "strip_all")
+
 # GPU menüsü öğe verisi = aile kimliği; görünen ad dile göre (eskiden metin eşleşmesiyle çözülüyordu ve dil
 # değişince 2. öğe — ör. "NVIDIA NVENC" — yanlışlıkla "CPU" diye yeniden adlandırılıyordu).
 GPU_FAMILY_LABELS = {
@@ -207,6 +210,21 @@ class AdvancedDialog(ChromeDialog):
         self.gpu_lab.setObjectName("field_label")
         layout.addWidget(self.gpu_lab)
         layout.addWidget(self.gpu_menu)
+
+        # Üst veri: konum / tarih / cihaz bilgisi (fotoğraf ve video)
+        self.metadata_lab = QLabel(t("adv_metadata", self.lang))
+        self.metadata_lab.setObjectName("field_label")
+        layout.addWidget(self.metadata_lab)
+        self.metadata = QComboBox()
+        for key in METADATA_KEYS:
+            self.metadata.addItem(t(f"metadata_{key}", self.lang), key)
+        layout.addWidget(self.metadata)
+        self.metadata_hint = QLabel()
+        self.metadata_hint.setObjectName("hint_label")
+        self.metadata_hint.setWordWrap(True)
+        layout.addWidget(self.metadata_hint)
+        self.metadata.currentIndexChanged.connect(self._refresh_metadata_hint)
+        self._refresh_metadata_hint()
         right.addStretch(1)
 
         self.close_btn = QPushButton(t("ok", self.lang))
@@ -255,7 +273,23 @@ class AdvancedDialog(ChromeDialog):
         for i in range(self.fps.count()):
             self.fps.setItemText(i, self._fps_text(self.fps.itemData(i)))
         self.fps_hint.setText(t("fps_hint", lang))
+        self.metadata_lab.setText(t("adv_metadata", lang))
+        for i in range(self.metadata.count()):
+            self.metadata.setItemText(i, t(f"metadata_{self.metadata.itemData(i)}", lang))
+        self._refresh_metadata_hint()
         self._refresh_mode_hints()
+
+    def metadata_choice(self) -> str:
+        """Seçili üst veri politikası: "keep" | "strip_gps" | "strip_all"."""
+        return self.metadata.currentData() or METADATA_KEYS[0]
+
+    def set_metadata_choice(self, key) -> None:
+        idx = self.metadata.findData(key if key in METADATA_KEYS else METADATA_KEYS[0])
+        self.metadata.setCurrentIndex(max(0, idx))
+
+    def _refresh_metadata_hint(self, *_) -> None:
+        self.metadata_hint.setText(t(f"metadata_hint_{self.metadata_choice()}", self.lang))
+        fit_text_widgets(self.metadata_hint)
 
     def set_codec_hint(self, text: str, warn: bool = False) -> None:
         self.codec_hint.setText(text)

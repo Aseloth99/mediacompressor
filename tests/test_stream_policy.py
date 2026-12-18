@@ -107,9 +107,9 @@ At least one output file must be specified
             streams = vc.probe_streams("film.mkv")
         self.assertEqual(streams, [
             {"index": 0, "type": "video", "codec": "hevc", "fps": 30000 / 1001, "pix_fmt": "yuv420p10le",
-             "rotated": True, "width": 1920, "height": 1080},
+             "rotated": True, "rotation": -90.0, "width": 1920, "height": 1080},
             {"index": 2, "type": "subtitle", "codec": "subrip", "fps": None, "pix_fmt": None, "rotated": False,
-             "width": None, "height": None},
+             "rotation": 0.0, "width": None, "height": None},
         ])
         self.assertIn("pix_fmt", run.call_args.args[0][4])
         self.assertIn("width,height", run.call_args.args[0][4])

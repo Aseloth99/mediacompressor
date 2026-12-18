@@ -549,7 +549,7 @@ class SecondLaunchTests(unittest.TestCase):
         self.assertNotIn("QMessageBox", source)
         self.assertNotIn("msg_already_running", source)
         self.assertNotIn("get_active_language()", source)
-        self.assertIn("_try_raise_existing()", source)
+        self.assertIn("_try_raise_existing(external)", source, "öne getirir (Gönder menüsünden gelen yollarla)")
         self.assertIn("window._ensure_tray()", source, "--minimized dalı tepsi sonucuna bakar")
 
 

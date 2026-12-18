@@ -25,10 +25,12 @@
 
 - **Fotoğraf ve video tek kuyrukta.** Dosya ya da klasörleri bırakırsınız; her dosyanın kendi durumu ve boyut farkı görünür, iş sonunda toplam kazanç ve geçen süre yazılır.
 - **Ayar yerine profil.** Dengeli (Önerilen), Hızlı Paylaşım, Yüksek Kalite ve Özel. Bir değeri elle değiştirdiğinizde profil kendiliğinden Özel'e geçer.
+- **Paylaşım için boyut sınırı.** Discord (10 MB), E-posta (20 MB), WhatsApp (64 MB) ya da kendi sınırınız: her fotoğraf ve video sığacak şekilde sıkıştırılır; bit hızı, gerekirse çözünürlük buna göre seçilir.
 - **H.264, HEVC ya da AV1 video.** H.264 çıktısı her zaman 8-bit 4:2:0'dır; iPhone HDR gibi 10-bit kaynaklar yaygın cihazlarda açılan dosyalara dönüşür. Video hiçbir zaman büyütülmez.
 - **Ekran kartı çalışıyorsa ekran kartı, çalışmıyorsa işlemci.** NVIDIA NVENC, AMD AMF ve Intel QSV kendiliğinden algılanır; donanım denemesi başarısız olursa yeniden denenir, en sonunda işlemci kodlayıcısına geçilir.
 - **Canlı önizleme ve karşılaştırma.** Kalite çubuğunu oynatırken sonucu görürsünüz; Boşluk tuşuna basılı tutarak orijinale geçersiniz.
 - **Kırpma ve dosyaya özel istisna.** Videonun yalnızca bir bölümünü sıkıştırabilir, seçili dosyalara kendi çözünürlüğünü, kare hızını ya da ses ayarını verebilirsiniz.
+- **İsterseniz konum gizli kalır.** Fotoğraf ve videolarda üst verinin tümünü koruyabilir, yalnızca GPS konumunu ya da hepsini silebilirsiniz.
 - **Hiçbir şey ezilmez.** Çıktı önce geçici dosyaya yazılır, bitince asıl adına taşınır; çıkış klasöründe zaten var olan dosya atlanır. Orijinallere dokunulmaz, silinmez.
 
 ## Özellikler
@@ -45,8 +47,10 @@
 | Ses | 96k, 128k ya da 192k; ya da sesi tamamen kaldırma |
 | Hız | "Çok hızlı"dan "Daha yavaş"a; varsayılan "Yavaş" (daha iyi sıkıştırma) |
 | Kırpma | Videoya sağ tık > **Kırp…**: başlangıç ve bitiş seçilir (iki uçtaki kare görünür), yalnızca o bölüm sıkıştırılır |
+| Boyut sınırı | Discord 10 MB, E-posta 20 MB, WhatsApp 64 MB ya da kendi değeriniz (1 MB = 1.000.000 bayt). Sınır yalnızca bir tavandır: her video önce normal sıkıştırılır, sonuç sığıyorsa o kalır. Çıktı sınırı aşacak gibiyse (kodlamanın başında anlaşılır) videoya sığan bir bit hızı verilir; işlemcideki H.264 kodlayıcı iki geçiş yapar, diğerleri tek geçişten sonra boyutu denetler ve sonuç büyük çıkarsa daha düşük hızla yeniden dener. Bit hızı düştükçe çözünürlük basamak basamak iner (1080p, 720p, 480p, ...) ve kare hızı yarıya iner (60'tan 30'a, 50'den 25'e). Seçtiğiniz sabit bit hızı aşılmaz |
+| Üst veri | Koru (çekim tarihi ve diğerleri kopyalanır), Konumu Sil (yalnızca GPS) ya da Tümünü Sil |
 
-Kapsayıcı davranışı: uzantı korunur. `.avi` her zaman `.mp4` olur; AV1 seçilince `.mov` da `.mp4` olur, çünkü bu kapsayıcılar sonucu taşıyamaz. Çıktı kaynaktan küçük olmayacaksa orijinal kopyalanır (kırptıysanız ya da sesi kaldırdıysanız kopyalanmaz).
+Kapsayıcı davranışı: uzantı korunur. `.avi` her zaman `.mp4` olur; AV1 seçilince `.mov` da `.mp4` olur, çünkü bu kapsayıcılar sonucu taşıyamaz. Çıktı kaynaktan küçük olmayacaksa orijinal kopyalanır (kırptıysanız, sesi kaldırdıysanız ya da üst verinin silinmesini istediyseniz kopyalanmaz).
 
 ### Resim
 
@@ -55,8 +59,9 @@ Kapsayıcı davranışı: uzantı korunur. `.avi` her zaman `.mp4` olur; AV1 se�
 | Girdi biçimleri | JPEG, PNG, WebP, HEIC / HEIF, AVIF, JPEG XL |
 | Kalite | Otomatik (dosya boyutuna göre seçilir) ya da sabit değer |
 | En Büyük Boyut | 1920 px, 2400 px, 3840 px, Orijinal ya da kendi yazdığınız değer; en uzun kenara uygulanır |
-| Çıktı biçimi | JPEG JPEG kalır, WebP WebP, AVIF AVIF, JPEG XL JPEG XL. HEIC / HEIF ve saydamlığı olmayan PNG dosyaları JPEG olur; saydamlığı olan PNG dosyaları PNG (palet) kalır |
-| Üst veri | EXIF yönü uygulanır; JPEG çıktısında EXIF ve ICC profili, diğer biçimlerde ICC profili korunur |
+| Çıktı biçimi | **Orijinal**: JPEG JPEG kalır, WebP WebP, AVIF AVIF, JPEG XL JPEG XL; HEIC / HEIF ve saydamlığı olmayan PNG dosyaları JPEG olur, saydamlığı olan PNG dosyaları PNG (palet) kalır. Ya da her fotoğrafı **JPEG**, **WebP**, **AVIF** veya **JPEG XL**'e dönüştürün; saydam alanlar JPEG'de beyaz olur, diğerlerinde saydam kalır |
+| Boyut sınırı | Videolardaki sınırın aynısı: önce kalite düşürülür, yetmezse resim küçültülür |
+| Üst veri | EXIF yönü uygulanır. **Koru**: EXIF ve ICC profili kalır (WebP ve AVIF çıktısında da EXIF yazılır). **Konumu Sil**: yalnızca GPS bilgisi silinir. **Tümünü Sil**: EXIF yazılmaz; renkler kaymasın diye ICC profili kalır. JPEG XL çıktısı EXIF taşımaz |
 
 Canlı önizleme, bir kalite değerine karar vermeden önce aynı resmi JPEG, WebP, AVIF ve JPEG XL olarak karşılaştırabilir.
 
@@ -64,7 +69,7 @@ Canlı önizleme, bir kalite değerine karar vermeden önce aynı resmi JPEG, We
 
 | Özellik | Ayrıntı |
 | --- | --- |
-| Dosya ekleme | Sürükle-bırak, **Dosya** menüsü (**Dosya Seç…**, **Klasör Seç…**); alt klasörler isteğe bağlı |
+| Dosya ekleme | Sürükle-bırak, **Dosya** menüsü (**Dosya Seç…**, **Klasör Seç…**); alt klasörler isteğe bağlı. Ya da Dosya Gezgini'nde sağ tık > **Gönder > Medya Sıkıştırıcı** (Ayarlar'dan açılır); iş sürerken gönderilen dosyalar iş bitince eklenir |
 | Kuyruk | Sürükleyerek sıralama, kuyruktan çıkarma (orijinal dosya silinmez), **Hatalıları Tekrar Dene**; pencere genişse iki sütun |
 | İstisna | Seçili dosyalara sağ tık > **İstisna Uygula**: kendi çözünürlüğü, kare hızı ya da sesi (koru / kaldır). İş sürerken henüz başlamamış dosyalara da verilebilir |
 | Kalan Süre | Dosya sayısına değil iş miktarına (bayt) göre tahmin edilir; resim ve video hızı ayrı ölçülür; ilk %1'den sonra gösterilir |
@@ -140,10 +145,10 @@ Komut satırı: `MediaCompressor.exe --minimized` (ya da `py -3.13 main.py --min
 | Nerede | Seçenek |
 | --- | --- |
 | Ayarlar | Dil (Otomatik, Türkçe, English), Tema (Sistem, Koyu, Açık), Renk |
-| Ayarlar | Açılışta Başlat (varsayılan kapalı), Bildirimleri Göster |
+| Ayarlar | Açılışta Başlat (varsayılan kapalı), Bildirimleri Göster, Gönder Menüsünde Göster (varsayılan kapalı) |
 | Ayarlar | Güncellemeleri Otomatik Kontrol Et, Güncellemeleri Otomatik Kur, Kontrol Et |
-| Ana pencere | Profil, Dosya Türü, Çıkış Klasörü, Video ve Resim sınırları, Video Kodeği, Bitince Klasörü Aç |
-| Gelişmiş Ayarlar | Bitrate, Kalite (CRF), İşleme Hızı, Ses, Kare Hızı (FPS), GPU, Sesi Kaldır (Sessiz Video), Alt Klasörleri İşle (Sıkıştırılmış Hariç), Resim Kalitesi Otomatik |
+| Ana pencere | Profil, Boyut Sınırı, Dosya Türü, Çıkış Klasörü, Video ve Resim sınırları, Video Kodeği, Resim Biçimi, Bitince Klasörü Aç |
+| Gelişmiş Ayarlar | Bitrate, Kalite (CRF), İşleme Hızı, Ses, Kare Hızı (FPS), GPU, Üst Veri, Sesi Kaldır (Sessiz Video), Alt Klasörleri İşle (Sıkıştırılmış Hariç), Resim Kalitesi Otomatik |
 
 Ayarlar `%APPDATA%\MediaCompressor\config.json` dosyasındadır; günlükler ve çökme kayıtları `%LOCALAPPDATA%\MediaCompressor\logs` içindedir. macOS ve Linux'ta uygulama `~/Library/Application Support` ile `~/Library/Logs` ya da XDG klasörlerini kullanır.
 
@@ -155,7 +160,7 @@ stdout'taki her satır tek bir JSON nesnesidir: ilerleme satırları `{"event":"
 
 | Komut | Ne yapar |
 | --- | --- |
-| `compress <dosya ya da klasör>...` | Fotoğraf ve videoları sıkıştırır. Seçenekler: `--profile fast\|balanced\|quality`, `--out KLASÖR`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders` |
+| `compress <dosya ya da klasör>...` | Fotoğraf ve videoları sıkıştırır. Seçenekler: `--profile fast\|balanced\|quality`, `--out KLASÖR`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders`, `--target-size discord\|email\|whatsapp\|25MB\|500KB`, `--image-format original\|jpeg\|webp\|avif\|jxl`, `--metadata keep\|strip-location\|strip-all` |
 | `probe <dosya>` | Dosyanın süresi, kodeği, çözünürlüğü, bit hızı ve boyutu |
 | `profiles` | Her profilin birebir ayarları |
 | `encoders` | Bu bilgisayarda çalışan GPU ve CPU video kodlayıcıları |
@@ -193,6 +198,7 @@ mediacompressor/
 │   │   ├── image_compressor.py  Pillow / piexif hattı (JPEG, PNG, WebP, HEIC, AVIF, JPEG XL)
 │   │   ├── job_manager.py       JobWorker: kuyruğu çalıştırır, paralel resim, dosyaya özel istisna
 │   │   ├── profiles.py          profil ve çözünürlük tabloları (pencere ve komut satırı)
+│   │   ├── target_size.py       boyut sınırları: hazır değerler, hedef boyut için bit hızı / çözünürlük / kare hızı planı
 │   │   ├── atomic_output.py     geçici dosya + yeniden adlandırma ile yazma
 │   │   ├── eta.py               iş miktarına göre kalan süre tahmini
 │   │   └── workers.py           arka plan işçisi tabanı ve güvenli kapanış
@@ -211,6 +217,8 @@ mediacompressor/
 │       ├── theme_manager.py     açık / koyu temalar ve vurgu renkleri
 │       ├── updater.py, update_installer.py, self_update.py, remote_notice.py   güncelleme akışı ve duyurular
 │       ├── startup.py, autostart_unix.py   açılışta başlatma (Windows Run anahtarı, LaunchAgent, XDG autostart)
+│       ├── send_to.py           Dosya Gezgini Gönder kısayolu (oluşturma, silme, taşınan exe'yi izleme)
+│       ├── instance_message.py, instance_link.py   ikinci başlatma: kullanıcıya özel kanal, yollar çalışan kopyaya iletilir ve onaylanır
 │       ├── process.py, notify.py, helpers.py, logger.py, crashlog.py, platform_utils.py, timecode.py
 └── tests/                   unittest paketi (ekransız Qt)
 ```

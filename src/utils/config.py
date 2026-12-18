@@ -59,6 +59,11 @@ DEFAULTS: dict[str, Any] = {
     "gpu_mode": "auto",  # gelişmiş ayarlardaki seçim: "auto" | "nvenc" | "amf" | "qsv" | ... | "cpu"
     "fps": None,  # None = orijinal kare hızı
     "remove_audio": False,
+    "target_size": "off",  # boyut sınırı: "off" | "discord" | "email" | "whatsapp" | "7.5mb" (bkz. core/target_size)
+    "image_format": "original",  # resim çıktı biçimi: "original" | "jpeg" | "webp" | "avif" | "jxl"
+    "metadata": "keep",  # üst veri: "keep" | "strip_gps" | "strip_all"
+    "send_to": False,
+    "pending_paths": [],  # iş sürerken Gönder menüsünden gelip henüz eklenmemiş yollar (güncelleme yeniden başlatsa da)  # Dosya Gezgini'nin Gönder menüsünde kısayol (yalnızca Windows)
     "accent": "cyan",
     "last_input": "",
     "last_output": "",

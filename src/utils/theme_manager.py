@@ -647,6 +647,9 @@ def _build(p: dict) -> str:
             min-height: 34px;
             combobox-popup: 0;
         }}
+        QComboBox#target_combo {{
+            min-height: 30px;  /* profil çipleriyle aynı satır yüksekliği (kuyruk alanı küçülmesin) */
+        }}
         QComboBox:hover {{
             background-color: {p['hi2']};
         }}
@@ -1137,6 +1140,9 @@ def _build(p: dict) -> str:
             font-size: 9pt;
             font-weight: 600;
             min-height: 1.5em;
+        }}
+        QLabel#field_label[active="true"] {{
+            color: {p['accent_text']};
         }}
         QLabel#update_status {{
             color: {p['text_muted']};

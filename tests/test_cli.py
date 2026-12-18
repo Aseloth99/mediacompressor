@@ -208,7 +208,7 @@ class ResultShapeTests(TempDirTestCase):
         self.assertEqual(
             set(options),
             {"--profile", "--out", "--codec", "--crf", "--res", "--image-res", "--image-quality", "--gpu",
-             "--remove-audio", "--subfolders"},
+             "--remove-audio", "--subfolders", "--target-size", "--image-format", "--metadata"},
         )
         self.assertEqual(options["--profile"]["choices"], ["balanced", "fast", "quality"])
         self.assertEqual(options["--gpu"]["choices"][:5], ["auto", "cpu", "nvenc", "amf", "qsv"])

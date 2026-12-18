@@ -20,6 +20,8 @@ if os.name == "nt":
 _SANDBOX = tempfile.mkdtemp(prefix="mc_profile_")
 for _name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
     os.environ[_name] = _SANDBOX
+# Gezgin'in Gönder klasörü (bilinen klasör API'si APPDATA'yı izlemez): testler gerçek kısayollara dokunmasın.
+os.environ["MC_SENDTO_DIR"] = os.path.join(_SANDBOX, "SendTo")
 if os.name != "nt":
     # macOS (~/Library/...) ve Linux (~/.config yedegi) yollari HOME'dan turetilir: gercek profile yazma.
     os.environ["HOME"] = _SANDBOX

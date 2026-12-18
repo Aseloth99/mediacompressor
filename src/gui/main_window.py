@@ -21,14 +21,15 @@ from ..core.app_info import APP_ID, APP_NAME, BITRATE_AUTO, CUSTOM_RES, VERSION,
 from ..core.eta import EtaSmoother, JobEta, file_eta
 from ..core.ffmpeg_manager import FFmpegManager
 from ..core.gpu_detector import GpuDetector
-from ..core.image_compressor import IMAGE_EXTS
+from ..core.image_compressor import FORMAT_EXTS, FORMAT_ORIGINAL, IMAGE_EXTS, format_available, normalize_format
 from ..core.job_manager import JobWorker, collect_files
 # Profiller ve çözünürlük tabloları Qt'siz çekirdekte (komut satırı da kullanır); VIDEO_RES, pencerenin çalışırken
 # eklediği özel değerlerle (ör. "1284px") aynı sözlüktür.
 from ..core.profiles import (
     IMAGE_RES, PROFILES, VIDEO_RES, parse_image_res as _parse_custom_res, parse_video_res as _parse_video_res,
 )
-from ..core.video_compressor import VIDEO_EXTS, VideoCompressor
+from ..core import target_size
+from ..core.video_compressor import METADATA_KEEP, VIDEO_EXTS, VideoCompressor
 from ..core.workers import DaemonWorker, shutdown_workers
 from ..utils.config import (
     Config, FILE_TYPE_ALL, FILE_TYPE_IMAGES, FILE_TYPE_VIDEOS, normalize_file_type,
@@ -163,6 +164,7 @@ def _call_if_present(obj, name: str) -> None:
 
 class MainWindow(QMainWindow):
     raise_requested = pyqtSignal()
+    paths_received = pyqtSignal(list)  # ikinci başlatmanın (Gönder menüsü) ilettiği dosya/klasörler
 
     def __init__(self, config: Config, theme: ThemeManager, updater, installer):
         super().__init__()
@@ -240,6 +242,7 @@ class MainWindow(QMainWindow):
         self._file_eta_smooth = EtaSmoother(tau=4.0)  # satırdaki (dosya) kalan süre
         self._stopping = False
         self._undo_snapshot: dict | None = None     # son çıkarma/temizleme (toast'taki "Geri Al" için)
+        self._pending_external: list[str] = []      # iş sürerken Gönder menüsünden gelenler: iş bitince eklenir
         self._notification_click = None             # (eylem, klasör, zaman): tepsi bildirimine tıklanınca
         # Görev çubuğu düğmesi genel ilerlemeyi yansıtır (yalnızca gerçek Windows penceresinde; ekransız testlerde yok)
         self._taskbar = taskbar.TaskbarProgress(self._native_hwnd)
@@ -272,6 +275,7 @@ class MainWindow(QMainWindow):
         self._update_queue_actions()
         self._bind_updater()
         self.raise_requested.connect(self._bring_to_front)
+        self.paths_received.connect(self.add_external_paths)
         QTimer.singleShot(200, lambda: self._prepare_ffmpeg(False))
 
     @staticmethod
@@ -374,6 +378,19 @@ class MainWindow(QMainWindow):
             self.profile_buttons[key] = btn
             chips.addWidget(btn)
         chips.addStretch()
+        # Boyut sınırı profil satırının sağında (her zaman görünür): her çıktı dosyası en fazla N MB —
+        # Discord / e-posta / WhatsApp / özel. Profilden bağımsızdır; seçmek profili "Özel"e çevirmez.
+        self.target_lab = QLabel(t("target_size", self.lang))
+        self.target_lab.setObjectName("field_label")
+        chips.addWidget(self.target_lab)
+        self.target_combo = QComboBox()
+        self.target_combo.setObjectName("target_combo")
+        self.target_combo.setMinimumWidth(210)
+        self._target_custom = ""  # son girilen özel değer ("7.5mb"); listede "Özel · 7.5 MB" olarak durur
+        self._last_target = target_size.OFF
+        self._fill_target_combo()
+        self.target_combo.activated.connect(self._on_target_activated)
+        chips.addWidget(self.target_combo)
         body_layout.addLayout(chips)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -507,6 +524,29 @@ class MainWindow(QMainWindow):
         cbox.addWidget(self.codec)
         cbox.addWidget(self.adv_dialog.codec_hint)
         res_lay.addWidget(self.codec_box)
+
+        # Resim çıktı biçimi (yalnızca kuyrukta resim varken görünür): Orijinal / JPEG / WebP / AVIF / JPEG XL
+        self.format_box = QWidget()
+        self.format_box.setObjectName("plain_box")
+        fbox = QVBoxLayout(self.format_box)
+        fbox.setContentsMargins(0, 4, 0, 0)
+        fbox.setSpacing(6)
+        self.format_lab = QLabel(t("image_format", self.lang))
+        self.format_lab.setObjectName("field_label")
+        fbox.addWidget(self.format_lab)
+        self.image_format = QComboBox()
+        for fmt in (FORMAT_ORIGINAL, *FORMAT_EXTS):
+            if fmt == FORMAT_ORIGINAL or format_available(fmt):
+                self.image_format.addItem(t(f"image_format_{fmt}", self.lang), fmt)
+        fbox.addWidget(self.image_format)
+        self.format_hint = QLabel()
+        self.format_hint.setObjectName("hint_label")
+        self.format_hint.setWordWrap(True)
+        fbox.addWidget(self.format_hint)
+        res_lay.addWidget(self.format_box)
+
+        self.format_box.hide()
+
         self.bitrate = self.adv_dialog.bitrate
         self.crf = self.adv_dialog.crf
         self.preset = self.adv_dialog.preset
@@ -573,8 +613,12 @@ class MainWindow(QMainWindow):
             elif hasattr(w, "valueChanged"):
                 w.valueChanged.connect(self._mark_custom)
         for combo in (self.codec, self.bitrate, self.video_res, self.image_res, self.audio, self.preset,
-                      self.adv_dialog.fps, self.gpu_menu):
+                      self.adv_dialog.fps, self.gpu_menu, self.image_format, self.target_combo,
+                      self.adv_dialog.metadata):
             combo.currentIndexChanged.connect(self._schedule_save_choices)
+        self.image_format.currentIndexChanged.connect(self._refresh_format_hint)
+        self.target_combo.currentIndexChanged.connect(self._refresh_target_hint)
+        self._refresh_format_hint()
         self.codec.currentIndexChanged.connect(self._refresh_codec_hint)
         self.gpu_menu.currentIndexChanged.connect(self._refresh_codec_hint)
         for slider in (self.crf, self.img_quality):
@@ -881,6 +925,9 @@ class MainWindow(QMainWindow):
             "image_quality_auto": self.img_auto.isChecked(),
             "scan_subfolders": self.subfolders.isChecked(),
             "remove_audio": self.adv_dialog.remove_audio.isChecked(),
+            "image_format": self._format_choice(),
+            "target_size": self._target_choice(),
+            "metadata": self.adv_dialog.metadata_choice(),
         }
         if self._gpu_menu_ready:
             choices["gpu_mode"] = self.adv_dialog.gpu_choice()
@@ -945,6 +992,9 @@ class MainWindow(QMainWindow):
             self.img_auto.setChecked(bool(cfg("image_quality_auto")))
             self.subfolders.setChecked(bool(cfg("scan_subfolders")))
             self.adv_dialog.remove_audio.setChecked(bool(cfg("remove_audio")))
+            self._set_format_choice(cfg("image_format"))
+            self._set_target_choice(cfg("target_size"))
+            self.adv_dialog.set_metadata_choice(cfg("metadata"))
         except (TypeError, ValueError) as exc:  # elle bozulmuş config.json: kalan seçimler varsayılan kalır
             log_error("Kayıtlı seçimler geri yüklenemedi", exc)
         finally:
@@ -1000,6 +1050,7 @@ class MainWindow(QMainWindow):
         new_lang = get_active_language(self.config)
         self.lang = new_lang
         self._retranslate_ui()
+        self._refresh_send_to_name()
 
     def _on_system_scheme_changed(self, *_):
         if self.config.get("theme", "system") == "system":
@@ -1032,6 +1083,7 @@ class MainWindow(QMainWindow):
             if new_lang != self.lang:
                 self.lang = new_lang
                 self._retranslate_ui()
+                self._refresh_send_to_name()
             self.theme.apply_from_setting(
                 self.config.get("theme", "system"),
                 self.config.get("accent", DEFAULT_ACCENT),
@@ -1105,6 +1157,13 @@ class MainWindow(QMainWindow):
                 btn.setText(t(label_key, self.lang))
         self.adv_btn.setText(t("adv_settings", self.lang))
         self.adv_dialog.retranslate(self.lang)
+        self.format_lab.setText(t("image_format", self.lang))
+        for i in range(self.image_format.count()):
+            self.image_format.setItemText(i, t(f"image_format_{self.image_format.itemData(i)}", self.lang))
+        self._refresh_format_hint()
+        self.target_lab.setText(t("target_size", self.lang))
+        self._fill_target_combo()
+        self._refresh_target_hint()
         self._refresh_codec_hint()
         self.queue_title.setText(t("queue", self.lang))
         self.clear_btn.setText(t("clear_queue", self.lang))
@@ -1369,6 +1428,86 @@ class MainWindow(QMainWindow):
             text += " " + t("av1_cpu_hint", self.lang)
         self.adv_dialog.set_codec_hint(text)
 
+    # ------------------------------------------------------------------ resim biçimi ve boyut sınırı
+    def _format_choice(self) -> str:
+        return normalize_format(self.image_format.currentData())
+
+    def _set_format_choice(self, value) -> None:
+        idx = self.image_format.findData(normalize_format(value))
+        self.image_format.setCurrentIndex(idx if idx >= 0 else 0)
+
+    def _refresh_format_hint(self, *_) -> None:
+        fmt = self._format_choice()
+        self.format_hint.setText(t(f"image_format_hint_{fmt}", self.lang))
+        fit_text_widgets(self.format_hint)
+
+    def _target_label(self, key: str) -> str:
+        if key == target_size.OFF:
+            return t("target_off", self.lang)
+        size = target_size.format_target(target_size.target_bytes(key) or 0)
+        if key in target_size.TARGET_PRESETS:
+            return t("target_preset_label", self.lang).format(name=t(f"target_preset_{key}", self.lang), size=size)
+        return t("target_custom_label", self.lang).format(size=size)
+
+    def _fill_target_combo(self) -> None:
+        """Yok, hazır sınırlar, (varsa) son özel değer ve en sonda "Özel…"; seçim korunur."""
+        current = self.target_combo.currentData() if self.target_combo.count() else self._last_target
+        self.target_combo.blockSignals(True)
+        self.target_combo.clear()
+        keys = [target_size.OFF, *target_size.TARGET_PRESETS]
+        if self._target_custom:
+            keys.append(self._target_custom)
+        for key in keys:
+            self.target_combo.addItem(self._target_label(key), key)
+        self.target_combo.addItem(t("custom_option", self.lang), CUSTOM_RES)
+        idx = self.target_combo.findData(current)
+        self.target_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.target_combo.blockSignals(False)
+
+    def _target_choice(self) -> str:
+        key = self.target_combo.currentData()
+        return target_size.normalize_setting(key if key != CUSTOM_RES else self._last_target)
+
+    def _set_target_choice(self, value) -> None:
+        key = target_size.normalize_setting(value)
+        if key not in (target_size.OFF, *target_size.TARGET_PRESETS):
+            self._target_custom = key
+            self._fill_target_combo()
+        idx = self.target_combo.findData(key)
+        self.target_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self._last_target = self._target_choice()
+        self._refresh_target_hint()
+
+    def _on_target_activated(self, index: int) -> None:
+        if self.target_combo.itemData(index) != CUSTOM_RES:
+            self._last_target = self._target_choice()
+            return
+        previous = target_size.target_bytes(self._last_target)
+        value, ok = InputDialog.getDouble(
+            self, t("target_custom_title", self.lang), t("target_custom_prompt", self.lang),
+            value=round(previous / target_size.MB, 2) if previous else 8.0,
+            min=target_size.CUSTOM_MIN_MB, max=target_size.CUSTOM_MAX_MB, decimals=2,
+        )
+        key = target_size.normalize_setting(f"{value}mb") if ok else target_size.OFF
+        if ok and key != target_size.OFF:
+            self._set_target_choice(key)
+        else:
+            self._set_target_choice(self._last_target)  # vazgeçildi: önceki seçim
+
+    def _refresh_target_hint(self, *_) -> None:
+        """Seçili sınırın ne yaptığı ipucunda; sınır varken etiket vurgu renginde (açık olduğu gözden kaçmasın)."""
+        nbytes = target_size.target_bytes(self._target_choice())
+        tip = t("target_tip", self.lang)
+        if nbytes:
+            tip = t("target_hint", self.lang).format(size=target_size.format_target(nbytes))
+        self.target_combo.setToolTip(tip)
+        self.target_lab.setToolTip(tip)
+        active = bool(nbytes)
+        if self.target_lab.property("active") != active:
+            self.target_lab.setProperty("active", active)
+            self.target_lab.style().unpolish(self.target_lab)
+            self.target_lab.style().polish(self.target_lab)
+
     def _eta_weight(self, path: str) -> int:
         """Kalan süre tahmininde dosyanın ağırlığı: boyut, kırpılmışsa kalan payı kadar."""
         size = self.queue.size_of(path)
@@ -1489,6 +1628,53 @@ class MainWindow(QMainWindow):
             self.config.set("last_input", folder)
             self.config.add_recent_folder(folder)
 
+    def add_external_paths(self, paths: list[str]) -> None:
+        """Gezgin > Gönder (ya da komut satırı) ile gelen dosya/klasörler kuyruğa eklenir. İş sürerken kuyruk
+        kilitli olduğundan bekletilir ve iş bitince eklenir (kısa bir bildirimle)."""
+        paths = [os.path.abspath(p) for p in paths or [] if p and os.path.exists(p)]
+        if not paths:
+            return
+        if self._job_running() or self._installing:
+            for p in paths:
+                if p not in self._pending_external:
+                    self._pending_external.append(p)
+            # Kaydedilir: iş biter bitmez güncelleme kurulup program yeniden başlarsa da kaybolmasın.
+            self.config.set("pending_paths", list(self._pending_external))
+            self.toast.show_message(t("toast_added_later", self.lang).format(n=len(self._pending_external)))
+            return
+        self._add_sources(paths)
+
+    def _flush_pending_external(self, tries: int = 20) -> None:
+        if not self._pending_external or self._installing:
+            return
+        if self._job_running():  # işçi iş parçacığı bitiş sinyalinden hemen sonra hâlâ çalışıyor görünebilir
+            if tries > 0:
+                QTimer.singleShot(100, lambda: self._flush_pending_external(tries - 1))
+            return
+        paths, self._pending_external = self._pending_external, []
+        self.config.set("pending_paths", [])
+        self._add_sources(paths)
+
+    def _restore_pending_external(self) -> None:
+        """Önceki açılışta iş sürerken gelip eklenemeyen yollar (ör. iş bitince güncelleme kuruldu)."""
+        saved = self.config.get("pending_paths") or []
+        if not isinstance(saved, list) or not saved:
+            return
+        self.config.set("pending_paths", [])
+        self.add_external_paths([str(p) for p in saved if isinstance(p, str)])
+
+    def _refresh_send_to_name(self) -> None:
+        """Dil değişince Gönder menüsündeki kısayolun adı da yeni dilde olur."""
+        if not self.config.get("send_to"):
+            return
+        try:
+            from ..utils import send_to
+
+            if send_to.supported():
+                send_to.refresh(t("app_name", self.lang), "MediaCompressor.App")
+        except Exception as exc:  # noqa: BLE001 - kısayol adı eski dilde kalır, başka bir şey bozulmaz
+            log_info(f"Gönder kısayolu yeniden adlandırılamadı: {exc}")
+
     def _refresh_source_ui(self):
         if not self.sources:
             self.drop.set_status(t("not_selected", self.lang))
@@ -1549,6 +1735,7 @@ class MainWindow(QMainWindow):
         self.video_box.setVisible(has_vid)
         self.codec_box.setVisible(has_vid)
         self.image_box.setVisible(has_img)
+        self.format_box.setVisible(has_img)
 
     def _open_source_folder(self):
         folders = [p for p in self.sources if os.path.isdir(p)]
@@ -1801,6 +1988,9 @@ class MainWindow(QMainWindow):
             "image_quality": img_q,
             "fps": self.adv_dialog.fps_value(),
             "remove_audio": self.adv_dialog.remove_audio.isChecked(),
+            "image_format": self._format_choice(),
+            "target_bytes": target_size.target_bytes(self._target_choice()),
+            "metadata": self.adv_dialog.metadata_choice() or METADATA_KEEP,
             # Dosyaya özel istisnalar (sağ tık > İstisna uygula); iş sürerken de güncellenir.
             "overrides": {p: override_values(ov) for p, ov in self.queue.overrides().items()},
             "keep_order": True,
@@ -1996,6 +2186,8 @@ class MainWindow(QMainWindow):
         self.open_when_done.hide()
         saved = (b_in - b_out) if (b_in > 0 and ok > 0) else 0
         self._announce_job_finished(bool(cancelled), int(fail or 0), saved)
+        if self._pending_external:
+            QTimer.singleShot(0, self._flush_pending_external)  # iş sürerken Gönder menüsünden gelenler
         # İşçi iş parçacığı sinyalden hemen sonra hâlâ "çalışıyor" görünebilir: bu çağrı boyunca iş bitmiş sayılır.
         self._job_finishing = True
         try:

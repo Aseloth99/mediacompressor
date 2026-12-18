@@ -48,17 +48,12 @@ def _set_app_id():
         pass
 
 
-def _try_raise_existing() -> bool:
-    from PyQt6.QtNetwork import QLocalSocket
+def _try_raise_existing(paths=()) -> bool:
+    """Çalışan kopyayı öne getirir; ``paths`` (Gönder menüsünden gelen dosyalar) varsa onun kuyruğuna ekletir.
+    True: öne getirildi / yollar teslim edildi (çalışan kopya onayladı)."""
     from src.core.app_info import SOCKET_NAME
-    sock = QLocalSocket()
-    sock.connectToServer(SOCKET_NAME)
-    if sock.waitForConnected(250):
-        sock.write(b"raise")
-        sock.waitForBytesWritten(250)
-        sock.disconnectFromServer()
-        return True
-    return False
+    from src.utils import instance_link
+    return instance_link.send(instance_link.user_socket_name(SOCKET_NAME), paths)
 
 
 def _tektik():
@@ -70,7 +65,10 @@ def _tektik():
         from src.utils.helpers import resource_path
         return tektik.qt_ui(MessageBox, "MediaCompressor", resource_path("assets", "icons", "app_icon.png"))
 
-    return tektik.handle(sys.argv, "MediaCompressor", VERSION, "MediaCompressor.App", ui)
+    from src.utils import send_to
+
+    # Kaldırırken Gönder menüsündeki kısayol da silinir (Katılımsız kurulumun kendi kısayolları gibi).
+    return tektik.handle(sys.argv, "MediaCompressor", VERSION, "MediaCompressor.App", ui, cleanup=send_to.remove)
 
 
 def main():
@@ -108,7 +106,6 @@ def main():
 
     from PyQt6.QtCore import Qt, QLockFile, QTimer
     from PyQt6.QtGui import QIcon
-    from PyQt6.QtNetwork import QLocalServer
     from PyQt6.QtWidgets import QApplication
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -125,14 +122,22 @@ def main():
     from src.utils.update_installer import UpdateInstaller
     from src.utils.updater import UpdateChecker
 
+    from src.utils import instance_message
+    # Gezgin > Gönder > Medya Sıkıştırıcı: seçili dosya/klasörler argüman olarak gelir (bkz. utils/send_to.py)
+    external = instance_message.external_paths(sys.argv)
+
     lock_path = os.path.join(tempfile.gettempdir(), LOCK_NAME)
     lock = QLockFile(lock_path)
     lock.setStaleLockTime(10000)
     if not lock.tryLock(100):
-        if _try_raise_existing():
+        if _try_raise_existing(external):
             return 0
         lock.removeStaleLockFile()
         if not lock.tryLock(100):
+            if external:
+                # Çalışan kopya yanıt vermedi: Gönder menüsünden gelen dosyalar eklenemedi (sessizce kaybolmasın).
+                log_info(f"Gönder: {len(external)} öğe çalışan kopyaya iletilemedi")
+                return 1
             return 0  # çalışan kopya öne alınamadı: kutu açmadan sessizce çık (ikinci başlatma kullanıcıyı bölmesin)
 
     # Güncellemeden sonraki ilk açılışlar "deneme"dir: yeni sürüm iki kez açılışta ölürse eskisi geri gelir. Tek kopya
@@ -163,9 +168,8 @@ def main():
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
 
-    QLocalServer.removeServer(SOCKET_NAME)
-    server = QLocalServer()
-    server.listen(SOCKET_NAME)
+    from src.utils import instance_link
+    server = instance_link.listen(instance_link.user_socket_name(SOCKET_NAME))
 
     config = Config()
     theme = ThemeManager(app)
@@ -173,6 +177,14 @@ def main():
 
     if config.get("start_with_windows") or is_in_startup():
         update_startup_path_if_needed(minimized=True)
+    if config.get("send_to"):
+        # Program taşındıysa (ya da Katılımsız kurulumla yeri değiştiyse) Gönder kısayolu bu kopyaya çevrilir.
+        try:
+            from src.utils import send_to
+            from src.utils.locales import get_active_language, get_app_name
+            send_to.refresh(get_app_name(get_active_language(config)), "MediaCompressor.App")
+        except Exception as exc:  # noqa: BLE001 - kısayol yenilenemese de program açılır
+            log_info(f"Gönder kısayolu yenilenemedi: {exc}")
 
     updater = UpdateChecker(config)
     installer = UpdateInstaller()
@@ -191,17 +203,15 @@ def main():
         app.aboutToQuit.connect(lambda: _confirm_healthy() if time.monotonic() - started_at >= 10 else None)
     window = MainWindow(config, theme, updater, installer)
 
-    def _on_second():
-        conn = server.nextPendingConnection()
-        if conn:
-            conn.disconnected.connect(conn.deleteLater)
-            conn.readyRead.connect(lambda: window.raise_requested.emit())
-            window.raise_requested.emit()
-
-    server.newConnection.connect(_on_second)
+    # İkinci başlatma: pencere öne gelir; Gönder menüsünden gelen yollar kuyruğa eklenir (ileti onaylanır).
+    instance_link.serve(server, lambda: window.raise_requested.emit(), lambda paths: window.paths_received.emit(paths))
 
     # `--show-window`: güncelleme öncesi pencere açıktı, yeni sürüm de açık başlar ("simge durumunda başlat"ı geçersiz kılar).
-    if "--minimized" in sys.argv and not show_window:
+    QTimer.singleShot(0, window._restore_pending_external)  # önceki açılışta eklenemeyen Gönder öğeleri
+    if external:
+        window.show()
+        QTimer.singleShot(0, lambda: window.add_external_paths(external))
+    elif "--minimized" in sys.argv and not show_window:
         if window._ensure_tray():
             window.hide()
         else:

@@ -8,7 +8,9 @@ import queue
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 
 from .atomic_output import CANCELLED, commit_temp, discard_temp, temp_path_for
@@ -17,6 +19,9 @@ from .gpu_detector import (
     find_vaapi_device, hw_filter_chain, hw_input_args, mark_decode_failed, record_gpu_result,
 )
 from .app_info import is_auto_bitrate
+from .target_size import (
+    MAX_ATTEMPTS, MIN_VIDEO_KBPS, minimum_bytes, next_video_kbps, parse_kbps, plan_video,
+)
 from ..utils.logger import log_info
 from ..utils.process import kill_process_tree, popen_hidden, run_hidden, terminate_process_tree
 
@@ -86,6 +91,34 @@ def plan_subtitles(streams: Optional[list[dict]], dst_ext: str) -> tuple[list[in
         if s.get("type") == "subtitle" and str(s.get("codec") or "").lower() in allowed
     ]
     return (indices, codec_arg) if indices else ([], None)
+
+
+METADATA_KEEP, METADATA_STRIP_GPS, METADATA_STRIP_ALL = "keep", "strip_gps", "strip_all"
+METADATA_MODES = (METADATA_KEEP, METADATA_STRIP_GPS, METADATA_STRIP_ALL)
+# Konum anahtarları: MP4/MOV'da ©xyz ("location", dil ekli "location-eng") ve Apple'ın mdta anahtarı. Boş değer
+# ffmpeg'de anahtarı siler (ffmpeg 8.1 ile denendi: çıktıda konum kalmıyor).
+LOCATION_KEYS = ("location", "location-eng", "com.apple.quicktime.location.ISO6709")
+
+
+def metadata_args(mode: Optional[str]) -> list[str]:
+    """Üst veri politikası -> ffmpeg argümanları.
+
+    * None: ffmpeg'in varsayılanı (eski davranış; doğrudan çağıran testler ve araçlar için).
+    * "keep": ``-map_metadata 0`` — her şey, çekim tarihi (creation_time) dahil korunur. ffmpeg kendiliğinden
+      kopyalarken çekim tarihini düşürüyordu: telefon galerisi sıkıştırılmış videoyu bugünün tarihine diziyordu.
+    * "strip_gps": tarih ve diğer bilgiler kalır, yalnızca konum silinir.
+    * "strip_all": genel ve akış üst verisi hiç kopyalanmaz (konum, tarih, cihaz adı, başlık). Görüntünün yönü
+      kaybolmaz: döndürülmüş videolar kareleri çevrilerek kodlanır."""
+    if mode == METADATA_KEEP:
+        return ["-map_metadata", "0"]
+    if mode == METADATA_STRIP_GPS:
+        args = ["-map_metadata", "0"]
+        for key in LOCATION_KEYS:
+            args += ["-metadata", f"{key}="]
+        return args
+    if mode == METADATA_STRIP_ALL:
+        return ["-map_metadata", "-1"]
+    return []
 
 
 def parse_rate(text: Optional[str]) -> Optional[float]:
@@ -211,17 +244,22 @@ def odd_size(video: Optional[dict]) -> Optional[bool]:
     return bool(width % 2 or height % 2)
 
 
-def _rotation_of(stream: dict) -> bool:
-    """ffprobe akışında sıfırdan farklı döndürme (yan veri ya da eski "rotate" etiketi) var mı?"""
+def _rotation_angle(stream: dict) -> float:
+    """ffprobe akışındaki döndürme açısı (yan veri ya da eski "rotate" etiketi); yoksa 0."""
     angles = [(stream.get("tags") or {}).get("rotate")]
     angles += [d.get("rotation") for d in stream.get("side_data_list") or [] if isinstance(d, dict)]
     for angle in angles:
         try:
             if angle is not None and abs(float(angle)) % 360 > 0.5:
-                return True
+                return float(angle)
         except (TypeError, ValueError):
             continue
-    return False
+    return 0.0
+
+
+def _rotation_of(stream: dict) -> bool:
+    """ffprobe akışında sıfırdan farklı döndürme (yan veri ya da eski "rotate" etiketi) var mı?"""
+    return _rotation_angle(stream) != 0.0
 
 
 _PIX_FMT_RE = re.compile(
@@ -375,7 +413,7 @@ class VideoCompressor:
                         {
                             "index": int(s["index"]), "type": s.get("codec_type"), "codec": s.get("codec_name"),
                             "fps": parse_rate(s.get("avg_frame_rate")) or parse_rate(s.get("r_frame_rate")),
-                            "pix_fmt": s.get("pix_fmt"), "rotated": _rotation_of(s),
+                            "pix_fmt": s.get("pix_fmt"), "rotated": _rotation_of(s), "rotation": _rotation_angle(s),
                             "width": s.get("width"), "height": s.get("height"),
                         }
                         for s in raw if "index" in s
@@ -388,9 +426,9 @@ class VideoCompressor:
             found = []
             # "displaymatrix: rotation of -90.00 degrees" akış bloğunun altında; hangi akışa ait olduğunu
             # çözmek yerine temkinli davranılır: varsa video akışları döndürülmüş sayılır.
-            rotated = any(
-                abs(float(a)) % 360 > 0.5 for a in re.findall(r"rotation of (-?\d+(?:\.\d+)?) degrees", text)
-            )
+            turns = [float(a) for a in re.findall(r"rotation of (-?\d+(?:\.\d+)?) degrees", text)]
+            rotation = next((a for a in turns if abs(a) % 360 > 0.5), 0.0)
+            rotated = rotation != 0.0
             for m in re.finditer(
                 r"Stream #0:(\d+)\S*:\s+(Video|Audio|Subtitle|Data|Attachment):\s+([\w\-]+)([^\n]*)", text
             ):
@@ -402,6 +440,7 @@ class VideoCompressor:
                     "index": int(m.group(1)), "type": m.group(2).lower(), "codec": m.group(3).lower(),
                     "fps": parse_rate(fps.group(1)) if fps else None,
                     "pix_fmt": pix.group(1) if pix else None, "rotated": video and rotated,
+                    "rotation": rotation if video else 0.0,
                     "width": int(size.group(1)) if size else None, "height": int(size.group(2)) if size else None,
                 })
             return found or None
@@ -467,16 +506,23 @@ class VideoCompressor:
         trim: Optional[tuple[float, Optional[float]]] = None,
         remove_audio: bool = False,
         amf_bframes: bool = False,
+        metadata: Optional[str] = None,
+        two_pass: Optional[tuple[int, str]] = None,
     ) -> list[str]:
         """``decode``: donanım çözme yolu ("cuda", "videotoolbox"); None = ailenin varsayılanı
         (VideoToolbox'ta donanım, diğerlerinde yazılım). ``hw_decode=False`` her zaman yazılım çözer.
-        ``trim``: (başlangıç, bitiş | None) saniye — yalnızca bu aralık kodlanır. ``remove_audio``: ses atılır."""
+        ``trim``: (başlangıç, bitiş | None) saniye — yalnızca bu aralık kodlanır. ``remove_audio``: ses atılır.
+        ``metadata``: bkz. ``metadata_args`` (None = ffmpeg'in varsayılanı). ``two_pass``: (geçiş no, günlük öneki) —
+        1. geçiş yalnızca görüntüyü çözümler ve hiçbir dosya yazmaz (``-f null``), 2. geçiş asıl çıktıyı yazar."""
         vcodec = self._vcodec(gpu_mode, codec)
         # Donanım ailesi: yalnızca istenen kodlayıcı gerçekten o ailenin kodlayıcısıysa (ör. macOS'ta
         # av1 için videotoolbox yoktur -> cpu).
         family = gpu_mode if gpu_mode != "cpu" and ENCODER_MAP.get(gpu_mode, {}).get(codec) == vcodec else "cpu"
         dst_ext = os.path.splitext(dst)[1].lower()
-        sub_indices, sub_codec = plan_subtitles(streams, dst_ext)
+        first_pass = bool(two_pass) and two_pass[0] == 1
+        if first_pass:
+            remove_audio = True  # 1. geçişte ses ve altyazı gereksiz (yalnızca görüntü istatistiği toplanır)
+        sub_indices, sub_codec = plan_subtitles(None if first_pass else streams, dst_ext)
         # -nostdin: ffmpeg klavye/stdin okumasın (konsolsuz exe'de takılma/yanlış 'q' girdisi olmaz).
         cmd = [self.ffmpeg_path, "-nostdin", "-hide_banner", "-y", "-loglevel", "info"]
         method = decode if decode is not None else ("videotoolbox" if family == "videotoolbox" else None)
@@ -516,7 +562,12 @@ class VideoCompressor:
                 cmd += ["-b:v", bitrate, "-maxrate", max_rate, "-bufsize", buf]
             else:
                 cmd += cpu_preset_args(vcodec, preset)
-                cmd += ["-b:v", bitrate, "-maxrate", max_rate, "-bufsize", buf]
+                if vcodec == "libsvtav1":
+                    # SVT-AV1 en yüksek bit hızını yalnızca CRF kipinde kabul eder ("Max Bitrate only supported with
+                    # CRF mode"): -maxrate ile her sabit bit hızlı AV1 kodlaması daha başlamadan duruyordu.
+                    cmd += ["-b:v", bitrate]
+                else:
+                    cmd += ["-b:v", bitrate, "-maxrate", max_rate, "-bufsize", buf]
         else:
             if "nvenc" in vcodec:
                 cmd += ["-preset", "p6", "-rc", "constqp", "-qp", str(encoder_quality(vcodec, crf)), "-b:v", "0"]
@@ -542,7 +593,9 @@ class VideoCompressor:
                 if vcodec == "libaom-av1":
                     cmd += ["-b:v", "0"]  # libaom'da CRF yalnızca b:v 0 ile sabit kalite olur
 
-        mp4_family = dst_ext in MP4_FAMILY_EXTS
+        if two_pass:
+            cmd += ["-pass", str(int(two_pass[0])), "-passlogfile", str(two_pass[1])]
+        mp4_family = dst_ext in MP4_FAMILY_EXTS and not first_pass
         if vcodec in HEVC_ENCODERS and mp4_family:
             cmd += ["-tag:v", "hvc1"]
         if remove_audio:
@@ -553,6 +606,8 @@ class VideoCompressor:
             cmd += ["-c:s", sub_codec]
         if mp4_family:
             cmd += ["-movflags", "+faststart"]
+        if not first_pass:
+            cmd += metadata_args(metadata)
         video = first_video(streams)
         # VAAPI kendi format=nv12,hwupload zincirini kullanır.
         pix_fmt = None if family == "vaapi" else target_pix_fmt(vcodec, (video or {}).get("pix_fmt"))
@@ -581,6 +636,9 @@ class VideoCompressor:
         filters += hw_filter_chain(family)  # VAAPI: önce yazılım ölçekle, sonra format=nv12,hwupload
         if filters:
             cmd += ["-vf", ",".join(filters)]
+        if first_pass:
+            cmd += ["-f", "null", os.devnull]  # 1. geçiş: çıktı yok (Windows'ta "nul")
+            return cmd
         if dst_ext == ".m4v":
             # ffmpeg .m4v'yi "ipod" yazıcısıyla yazar ve o yalnızca H.264 kabul eder (HEVC/AV1 başarısızdı).
             cmd += ["-f", "mp4"]
@@ -702,8 +760,13 @@ class VideoCompressor:
         fps: Optional[float] = None,
         trim=None,
         remove_audio: bool = False,
+        target_bytes: Optional[int] = None,
+        metadata: Optional[str] = None,
     ):
+        """``target_bytes``: çıktı en fazla bu kadar olur (bkz. ``core/target_size``); kaynak zaten küçükse normal
+        kaliteyle kodlanır, büyükse bit hızı hedefe göre hesaplanır. ``metadata``: bkz. ``metadata_args``."""
         self.last_output = None
+        self.last_fit = None
         dst = video_output_path(dst, codec)  # iş parçacığı zaten uygun yolu verir; doğrudan çağrılara karşı
         os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
         # ffmpeg doğrudan dst'ye değil geçici dosyaya yazar (uzantı korunur: biçim uzantıdan çıkar).
@@ -715,70 +778,70 @@ class VideoCompressor:
             trim = normalize_trim(trim, duration)
             # Kırpılan parçada ffmpeg'in time= değeri 0'dan başlar: ilerleme kırpılmış süreye göre.
             progress_total = trimmed_duration(duration, trim)
-            # Kırpma / ses kaldırma istenen bir düzenleme: çıktı kaynaktan büyük çıksa bile kaynak kopyalanmaz.
-            edited = bool(trim or remove_audio)
+            # Kırpma / ses kaldırma / üst veri silme istenen bir düzenleme: çıktı kaynaktan büyük çıksa bile kaynak
+            # kopyalanmaz (kopya, silinmesi istenen konumu da taşırdı).
+            edited = bool(trim or remove_audio or metadata in (METADATA_STRIP_GPS, METADATA_STRIP_ALL))
             extra = {"trim": trim, "remove_audio": remove_audio}
+            if metadata is not None:
+                extra["metadata"] = metadata
             if codec == "av1":
                 self._resolve_cpu_av1()
             family = self.effective_family(gpu_mode, codec)
-            gpu_encoder = ENCODER_MAP[family].get(codec) if family != "cpu" else None
             streams = self.probe_streams(src)
             video = first_video(streams)
             fps = effective_fps(fps, source_fps(streams))
-            vaapi_device = find_vaapi_device() if family == "vaapi" else None
-            decode = self.decode_method(family, video)
-            # AMD H.264: B-kareleri kart destekliyorsa (kısa sondaj, oturumda bir kez)
-            amf_bf = family == "amf" and codec == "h264" and amf_h264_bframes(self.ffmpeg_path)
-            cmd = self.build_cmd(
-                src, tmp, family, codec, bitrate, crf, preset, audio_bitrate, max_width, streams=streams,
-                vaapi_device=vaapi_device, fps=fps, decode=decode, amf_bframes=amf_bf, **extra,
-            )
-            result = self._run(cmd, cancel_event, progress_total, progress_cb)
-            if result not in ("ok", CANCELLED) and decode:
-                # Donanım çözme bazı girdilerde başarısız olabilir: önce AYNI donanım kodlayıcıyla
-                # yazılım çözmeyle yeniden dene, ancak sonra CPU'ya düş.
-                log_info(f"{family} donanım çözme ({decode}) başarısız, yazılım çözmeyle deneniyor")
-                discard_temp(tmp)
-                cmd = self.build_cmd(
-                    src, tmp, family, codec, bitrate, crf, preset, audio_bitrate, max_width,
-                    streams=streams, vaapi_device=vaapi_device, hw_decode=False, fps=fps, amf_bframes=amf_bf, **extra,
-                )
-                result = self._run(cmd, cancel_event, progress_total, progress_cb)
-                if result == "ok" and decode == "cuda":
-                    mark_decode_failed(self.ffmpeg_path, decode, str(video.get("codec")).lower())
-
-            used = f"{codec.upper()} ({family.upper()})"
-
-            if result == "ok":
-                if gpu_encoder:
-                    record_gpu_result(self.ffmpeg_path, gpu_encoder, gpu_failed_cpu_ok=False)
-            elif result == CANCELLED:
-                return False, CANCELLED
-            elif family != "cpu":
-                log_info(f"{family} başarısız, CPU deneniyor")
-                discard_temp(tmp)
-                cmd_cpu = self.build_cmd(
-                    src, tmp, "cpu", codec, bitrate, crf, preset, audio_bitrate, max_width, streams=streams,
-                    fps=fps, **extra,
-                )
-                result_cpu = self._run(cmd_cpu, cancel_event, progress_total, progress_cb)
-                if result_cpu == "ok":
-                    used = f"{codec.upper()} (CPU)"
-                    # GPU başarısız ama CPU başarılı: sorun GPU yolunda; tekrarlanırsa kapat.
-                    record_gpu_result(self.ffmpeg_path, gpu_encoder, gpu_failed_cpu_ok=True)
-                elif result_cpu == CANCELLED:
-                    return False, CANCELLED
-                else:
-                    return False, result_cpu
-            else:
-                return False, result
-
-            if not os.path.exists(tmp):
-                return False, "ffmpeg çıktı dosyası üretmedi"
-
+            job = _EncodeJob(src, tmp, codec, preset, streams, video, extra, cancel_event, progress_total)
             first = os.path.getsize(src)
+            target = int(target_bytes) if target_bytes else None
+
+            # Boyut sınırı yalnızca bir tavandır: önce normal (kalite) kodlama yapılır; çıktı sınıra sığıyorsa o kalır
+            # (sınır dosyayı sınırsız hâlinden büyütmez). Kodlama sürerken çıktının sınırı belirgin aşacağı
+            # öngörülürse erkenden durdurulur ve hedefe göre kodlanır. Kaynak sınıra sığıyor ve düzenlenmiyorsa
+            # bekçiye gerek yok: en kötü durumda orijinal kopyalanır.
+            guard = None
+            run_job = job
+            run_progress = progress_cb
+            if target is not None and (first > target or edited):
+                if progress_total <= 0:
+                    return False, TARGET_NO_DURATION
+                if first > target:
+                    audio_streams = self._audio_stream_count(job)
+                    if self._plan(job, target, audio_bitrate, max_width, fps) is None:
+                        minimum = minimum_bytes(progress_total, audio_streams, source_fps(streams),
+                                                parse_kbps(audio_bitrate))
+                        return False, f"{TARGET_TOO_SMALL}:{minimum}"
+                guard = _SizeGuard(cancel_event, tmp, target)
+                run_job = replace(job, cancel_event=guard)
+                run_progress = guard.watch(progress_cb)
+            result, used, family = self._encode(run_job, family, bitrate, crf, audio_bitrate, max_width, fps,
+                                                run_progress)
+            over = False
+            if guard is not None and guard.tripped and result == CANCELLED and not guard.user_cancelled():
+                over = True
+                log_info(f"Kalite kodlaması sınırı aşacaktı (%{int(guard.progress * 100)}'de ~{guard.projected} bayt), "
+                         "hedefe göre kodlanıyor")
+            elif result != "ok":
+                return False, self._error(result)
+            elif not os.path.exists(tmp):
+                return False, "ffmpeg çıktı dosyası üretmedi"
+            else:
+                over = target is not None and os.path.getsize(tmp) > target and (first > target or edited)
+
+            fitted = False
+            if over:
+                discard_temp(tmp)
+                start = guard.progress if guard is not None and guard.tripped else 0.0
+                result, used, family = self._fit_target(job, family, target, crf, audio_bitrate, max_width, fps,
+                                                        _scaled(progress_cb, start, 1.0), bitrate)
+                if result != "ok":
+                    return False, self._error(result)
+                if not os.path.exists(tmp):
+                    return False, "ffmpeg çıktı dosyası üretmedi"
+                fitted = True
+
             new = os.path.getsize(tmp)
-            if new >= first and not edited:
+            keep_original = not fitted and new >= first and not edited
+            if keep_original:
                 log_info("Çıktı küçülmedi, orijinal kopyalandı")
                 # Kaynak kendi biçimiyle kendi uzantısında kalır (bir AVI ".mp4" adıyla yazılmasın).
                 keep = dst
@@ -803,6 +866,259 @@ class VideoCompressor:
             return True, used
         finally:
             discard_temp(tmp)
+
+    def _error(self, result: str) -> str:
+        """Başarısız kodlamanın dönüş değeri (iptal, boyut hedefi ve ffmpeg iletileri aynen)."""
+        if result == CANCELLED or is_target_error(result):
+            return result
+        return result
+
+    def _encode(
+        self, job: "_EncodeJob", family: str, bitrate: str, crf: int, audio_bitrate: str,
+        max_width: Optional[int], fps: Optional[float], progress_cb,
+    ) -> tuple[str, str, str]:
+        """Bir kodlama, yedek yollarıyla: donanım çözme başarısızsa aynı kodlayıcı yazılım çözmeyle, donanım
+        kodlayıcı başarısızsa CPU. -> (sonuç "ok" | CANCELLED | ffmpeg hatası, kodlayıcı etiketi, kullanılan aile)."""
+        codec, tmp, extra = job.codec, job.tmp, job.extra
+        gpu_encoder = ENCODER_MAP[family].get(codec) if family != "cpu" else None
+        vaapi_device = find_vaapi_device() if family == "vaapi" else None
+        decode = self.decode_method(family, job.video)
+        # AMD H.264: B-kareleri kart destekliyorsa (kısa sondaj, oturumda bir kez)
+        amf_bf = family == "amf" and codec == "h264" and amf_h264_bframes(self.ffmpeg_path)
+        cmd = self.build_cmd(
+            job.src, tmp, family, codec, bitrate, crf, job.preset, audio_bitrate, max_width, streams=job.streams,
+            vaapi_device=vaapi_device, fps=fps, decode=decode, amf_bframes=amf_bf, **extra,
+        )
+        result = self._run(cmd, job.cancel_event, job.progress_total, progress_cb)
+        if result not in ("ok", CANCELLED) and decode:
+            # Donanım çözme bazı girdilerde başarısız olabilir: önce AYNI donanım kodlayıcıyla
+            # yazılım çözmeyle yeniden dene, ancak sonra CPU'ya düş.
+            log_info(f"{family} donanım çözme ({decode}) başarısız, yazılım çözmeyle deneniyor")
+            discard_temp(tmp)
+            cmd = self.build_cmd(
+                job.src, tmp, family, codec, bitrate, crf, job.preset, audio_bitrate, max_width,
+                streams=job.streams, vaapi_device=vaapi_device, hw_decode=False, fps=fps, amf_bframes=amf_bf,
+                **extra,
+            )
+            result = self._run(cmd, job.cancel_event, job.progress_total, progress_cb)
+            if result == "ok" and decode == "cuda":
+                mark_decode_failed(self.ffmpeg_path, decode, str(job.video.get("codec")).lower())
+
+        used = f"{codec.upper()} ({family.upper()})"
+        if result == "ok":
+            if gpu_encoder:
+                record_gpu_result(self.ffmpeg_path, gpu_encoder, gpu_failed_cpu_ok=False)
+            return result, used, family
+        if result == CANCELLED or family == "cpu":
+            return result, used, family
+        log_info(f"{family} başarısız, CPU deneniyor")
+        discard_temp(tmp)
+        cmd_cpu = self.build_cmd(
+            job.src, tmp, "cpu", codec, bitrate, crf, job.preset, audio_bitrate, max_width, streams=job.streams,
+            fps=fps, **extra,
+        )
+        result_cpu = self._run(cmd_cpu, job.cancel_event, job.progress_total, progress_cb)
+        if result_cpu == "ok":
+            # GPU başarısız ama CPU başarılı: sorun GPU yolunda; tekrarlanırsa kapat.
+            record_gpu_result(self.ffmpeg_path, gpu_encoder, gpu_failed_cpu_ok=True)
+            return result_cpu, f"{codec.upper()} (CPU)", "cpu"
+        return result_cpu, used, family
+
+    def _audio_stream_count(self, job: "_EncodeJob") -> int:
+        if job.extra.get("remove_audio"):
+            return 0
+        if job.streams is None:
+            return 1  # akışlar okunamadı: bir ses akışı varsayılır (hedef için temkinli)
+        return sum(1 for s in job.streams if s.get("type") == "audio")
+
+    def _plan(self, job: "_EncodeJob", target: int, audio_bitrate: str, max_width: Optional[int],
+              fps: Optional[float]):
+        video = job.video or {}
+        return plan_video(
+            target, job.progress_total, codec=job.codec, audio_streams=self._audio_stream_count(job),
+            audio_kbps=parse_kbps(audio_bitrate), width=video.get("width"), height=video.get("height"),
+            rotation=video.get("rotation"), src_fps=source_fps(job.streams), max_width=max_width, fps=fps,
+        )
+
+    def _fit_target(
+        self, job: "_EncodeJob", family: str, target: int, crf: int, audio_bitrate: str,
+        max_width: Optional[int], fps: Optional[float], progress_cb, bitrate: Optional[str] = None,
+    ) -> tuple[str, str, str]:
+        """Çıktıyı ``target`` bayta sığdırır: bit hızı hedeften hesaplanır, gerekirse çözünürlük/kare hızı düşer.
+        libx264/libx265 iki geçişle (boyut tutarlı, kalite dengeli), diğerleri tek geçişle kodlar; çıktı yine de
+        büyük gelirse bit hızı ölçülen sapmaya göre düşürülüp yeniden denenir (en çok ``MAX_ATTEMPTS`` kez)."""
+        audio_streams = self._audio_stream_count(job)
+        plan = self._plan(job, target, audio_bitrate, max_width, fps)
+        used = f"{job.codec.upper()} ({family.upper()})"
+        if plan is None:
+            minimum = minimum_bytes(job.progress_total, audio_streams, source_fps(job.streams), parse_kbps(audio_bitrate))
+            return f"{TARGET_TOO_SMALL}:{minimum}", used, family
+        audio = f"{plan.audio_kbps}k" if plan.audio_kbps else audio_bitrate
+        kbps = plan.video_kbps
+        if bitrate and not is_auto_bitrate(bitrate):
+            kbps = min(kbps, max(MIN_VIDEO_KBPS, parse_kbps(bitrate)))  # kullanıcının sabit bit hızını aşmaz
+        two_pass = family == "cpu" and self._vcodec("cpu", job.codec) in TWO_PASS_ENCODERS
+        if not two_pass:
+            # Tek geçişli VBR (özellikle GPU kodlayıcıları) kısa videoda istenenden %5-8 büyük yazıyor (h264_nvenc,
+            # 20 sn 1080p: istenen 9,2 MB -> 9,96 MB; multipass/lookahead düzeltmiyor): ilk deneme baştan düşük tutulur,
+            # yoksa çoğu dosya bir kez daha kodlanırdı.
+            guess = SINGLE_PASS_GUESS.get(self._vcodec(family, job.codec), HW_SINGLE_PASS_GUESS)
+            kbps = max(MIN_VIDEO_KBPS, int(kbps * guess))
+        passlog_dir: Optional[str] = None
+        size = 0
+        try:
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                if job.cancel_event is not None and job.cancel_event.is_set():
+                    return CANCELLED, used, family
+                discard_temp(job.tmp)
+                result = None
+                if two_pass:
+                    if passlog_dir is None:
+                        passlog_dir = tempfile.mkdtemp(prefix="mc2pass_")
+                        first = self._run(
+                            self.build_cmd(
+                                job.src, job.tmp, "cpu", job.codec, f"{kbps}k", crf, job.preset, audio,
+                                plan.max_width, streams=job.streams, fps=plan.fps,
+                                two_pass=(1, os.path.join(passlog_dir, "pass")), **job.extra,
+                            ),
+                            job.cancel_event, job.progress_total, _scaled(progress_cb, 0.0, FIRST_PASS_SHARE),
+                        )
+                        if first == CANCELLED:
+                            return CANCELLED, used, family
+                        if first != "ok":
+                            log_info(f"İki geçişli kodlamanın 1. geçişi başarısız, tek geçişle deneniyor: {first}")
+                            two_pass = False
+                    if two_pass:
+                        result = self._run(
+                            self.build_cmd(
+                                job.src, job.tmp, "cpu", job.codec, f"{kbps}k", crf, job.preset, audio,
+                                plan.max_width, streams=job.streams, fps=plan.fps,
+                                two_pass=(2, os.path.join(passlog_dir, "pass")), **job.extra,
+                            ),
+                            job.cancel_event, job.progress_total, _scaled(progress_cb, FIRST_PASS_SHARE, 1.0),
+                        )
+                        used = f"{job.codec.upper()} (CPU)"
+                        if result not in ("ok", CANCELLED):
+                            log_info(f"İki geçişli kodlamanın 2. geçişi başarısız, tek geçişle deneniyor: {result}")
+                            two_pass, result = False, None
+                            discard_temp(job.tmp)
+                if result is None:
+                    result, used, family = self._encode(
+                        job, family, f"{kbps}k", crf, audio, plan.max_width, plan.fps, progress_cb,
+                    )
+                if result != "ok":
+                    return result, used, family
+                if not os.path.exists(job.tmp):
+                    return "ffmpeg çıktı dosyası üretmedi", used, family
+                size = os.path.getsize(job.tmp)
+                self.last_fit = {
+                    "target_bytes": target, "video_kbps": kbps, "audio_kbps": plan.audio_kbps,
+                    "max_width": plan.max_width, "fps": plan.fps, "attempts": attempt, "two_pass": two_pass,
+                    "capped": plan.capped, "output_bytes": size,
+                }
+                if size <= target:
+                    return "ok", used, family
+                lower = next_video_kbps(kbps, size, target)
+                log_info(f"Boyut hedefi aşıldı ({size} > {target} bayt), {kbps}k -> {lower}k ile yeniden deneniyor")
+                if lower < MIN_VIDEO_KBPS:
+                    break
+                kbps = lower
+            return f"{TARGET_NOT_REACHED}:{size}", used, family
+        finally:
+            if passlog_dir:
+                shutil.rmtree(passlog_dir, ignore_errors=True)
+
+
+# Boyut hedefi hata iletileri (sonuç metni "önek:bayt"; iş kuyruğu arayüz dilinde açıklar, bkz. job_manager).
+TARGET_TOO_SMALL = "target_too_small"
+TARGET_NOT_REACHED = "target_not_reached"
+TARGET_NO_DURATION = "target_no_duration:0"  # süre okunamadı: bit hızı hesaplanamaz
+# Kalite kodlamasını erken durdurma: öngörülen boyut (anlık boyut / ilerleme) sınırı ``GUARD_OVERSHOOT +
+# GUARD_EARLY / ilerleme`` katından fazla aşıyorsa. Öngörü başta yüksek çıkar (kodlayıcı ilerlemenin önünde yazar;
+# 20 sn 1080p60'ta %11'de son boyutun 2,45 katı, %41'de 1,38, %87'de 1,15 katı): eşik başta geniş, sona doğru dar.
+# Discord gibi belirgin aşımlarda ~%10'da durur, sınırın biraz altında kalacak videoyu boşuna durdurmaz.
+GUARD_MIN_PROGRESS = 0.08
+GUARD_OVERSHOOT = 1.08
+GUARD_EARLY = 0.3
+# İki geçiş yalnızca libx264'te: 1. geçişi kendiliğinden hızlıdır (~%30 ek süre). libx265'in 1. geçişi asıl kodlama kadar
+# yavaş (süre ikiye katlanıyordu); tek geçişli ABR'si zaten hedefe yakın yazar.
+TWO_PASS_ENCODERS = frozenset({"libx264"})
+FIRST_PASS_SHARE = 0.3  # iki geçişte ilerleme çubuğunun 1. geçişe ayrılan payı (1. geçiş daha hızlıdır)
+# Tek geçişli kodlayıcıların ilk denemedeki payı (bkz. _fit_target): GPU kodlayıcıları %5-8 taşıyor, yazılımlar az.
+SINGLE_PASS_GUESS = {"libx265": 0.97, "libsvtav1": 1.0, "libaom-av1": 0.95}
+HW_SINGLE_PASS_GUESS = 0.93
+
+
+def is_target_error(message) -> bool:
+    return str(message).startswith((TARGET_TOO_SMALL + ":", TARGET_NOT_REACHED + ":", TARGET_NO_DURATION))
+
+
+def target_error_bytes(message) -> int:
+    """"target_too_small:1234" -> 1234 (okunamazsa 0)."""
+    try:
+        return int(str(message).split(":", 1)[1])
+    except (IndexError, ValueError):
+        return 0
+
+
+def _scaled(cb, lo: float, hi: float):
+    """İlerlemeyi [lo, hi] aralığına çeken sarmalayıcı (iki geçişli kodlama tek çubukta)."""
+    if cb is None:
+        return None
+    return lambda ratio: cb(lo + (hi - lo) * max(0.0, min(1.0, ratio)))
+
+
+class _SizeGuard:
+    """Boyut sınırlı işte kalite kodlamasının bekçisi: ``_run``'a iptal olayı yerine verilir. İlerleme geldikçe geçici
+    çıktının boyutundan son boyutu öngörür; sınırı belirgin aşacaksa kodlamayı durdurur (``tripped``). Kullanıcının
+    iptali aynen geçer."""
+
+    def __init__(self, cancel_event, tmp: str, target: int) -> None:
+        self._cancel = cancel_event
+        self._tmp = tmp
+        self._target = int(target)
+        self.tripped = False
+        self.progress = 0.0
+        self.projected = 0
+
+    def user_cancelled(self) -> bool:
+        return self._cancel is not None and self._cancel.is_set()
+
+    def is_set(self) -> bool:
+        return self.tripped or self.user_cancelled()
+
+    def check(self, ratio: float) -> None:
+        self.progress = max(self.progress, float(ratio))
+        if self.tripped or ratio < GUARD_MIN_PROGRESS or ratio >= 1.0:
+            return
+        try:
+            size = os.path.getsize(self._tmp)
+        except OSError:
+            return
+        self.projected = int(size / max(ratio, 1e-6))
+        if self.projected > self._target * (GUARD_OVERSHOOT + GUARD_EARLY / ratio):
+            self.tripped = True
+
+    def watch(self, cb):
+        def progress(ratio: float) -> None:
+            self.check(ratio)
+            if cb is not None:
+                cb(ratio)
+        return progress
+
+
+@dataclass
+class _EncodeJob:
+    """Bir dosyanın kodlamaları boyunca değişmeyen bilgiler."""
+    src: str
+    tmp: str
+    codec: str
+    preset: str
+    streams: Optional[list[dict]]
+    video: Optional[dict]
+    extra: dict
+    cancel_event: Optional[threading.Event]
+    progress_total: float
 
 
 def build_frame_extract_cmd(ffmpeg_path: str, file_path: str, seconds: float) -> list[str]:

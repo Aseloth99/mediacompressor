@@ -32,6 +32,8 @@ CODECS = ("h264", "hevc", "av1")
 GPU_CHOICES = ("auto", "cpu", "nvenc", "amf", "qsv", "vaapi", "videotoolbox")
 VIDEO_RES_NAMES = {"720p": "720p", "1080p": "1080p", "1440p": "1440p", "original": "Orijinal"}
 IMAGE_RES_NAMES = {"1920": "1920px", "2400": "2400px", "3840": "3840px", "original": "Orijinal"}
+IMAGE_FORMATS = ("original", "jpeg", "webp", "avif", "jxl")
+METADATA_CHOICES = {"keep": "keep", "strip-location": "strip_gps", "strip-all": "strip_all"}
 PROGRESS_INTERVAL = 0.5  # aynı videonun yüzde satırları en sık bu aralıkla (sn)
 
 DESCRIPTION = (
@@ -121,6 +123,24 @@ def _image_res(text: str) -> tuple[str, Optional[int]]:
             f"use one of {', '.join(IMAGE_RES_NAMES)} or a size in pixels from {low} to {high}, got {text!r}"
         ) from None
     return str(px), px
+
+
+def _target_size(text: str) -> tuple[str, Optional[int]]:
+    """(-> ayar değeri, bayt | None). discord / email / whatsapp / off ya da "25MB", "8.5mb", "500KB", "12"."""
+    from .core import target_size
+
+    key = str(text).strip().lower().replace(" ", "")
+    if key in ("off", "none", "0"):
+        return target_size.OFF, None
+    if key in target_size.TARGET_PRESETS:
+        return key, target_size.target_bytes(key)
+    if target_size.custom_mb(key) is None:
+        raise ValueError(
+            "use discord (10 MB), email (20 MB), whatsapp (64 MB), off, or a size such as 25MB, 8.5MB or 500KB "
+            f"(a bare number is MB; {target_size.CUSTOM_MIN_MB:g} to {target_size.CUSTOM_MAX_MB:g} MB), got {text!r}"
+        )
+    setting = target_size.normalize_setting(key)
+    return setting, target_size.target_bytes(setting)
 
 
 def _video_label(name: str) -> str:
@@ -275,6 +295,13 @@ def _file_record(path: str, kind: Optional[str], status: str, extra, seconds: fl
             if match:
                 record["encoder"] = match.group(2).lower()
             record["kept_original"] = kept
+        fit = info.get("fit")
+        if isinstance(fit, dict):  # boyut sınırıyla kodlanan video: seçilen plan
+            record["fit"] = {
+                "target_bytes": fit.get("target_bytes"), "video_kbps": fit.get("video_kbps"),
+                "audio_kbps": fit.get("audio_kbps") or None, "max_width": fit.get("max_width"),
+                "fps": fit.get("fps"), "attempts": fit.get("attempts"), "two_pass": bool(fit.get("two_pass")),
+            }
     elif status == "skip":
         reason = {"exists": "output_exists", "unsupported": "unsupported_type"}.get(info.get("reason"), "skipped")
         record.update(status="skipped", reason=reason)
@@ -369,6 +396,15 @@ def _compress(ctx) -> dict:
     gpu_choice = opts["gpu"] or "auto"
     subfolders = bool(opts["subfolders"])
     remove_audio = bool(opts["remove_audio"])
+    target_setting, target_bytes = opts["target_size"] or ("off", None)
+    image_format = opts["image_format"] or "original"
+    metadata_name = opts["metadata"] or "keep"
+    metadata = METADATA_CHOICES[metadata_name]
+    from .core.image_compressor import format_available
+
+    if image_format != "original" and not format_available(image_format):
+        raise CliError("format_unavailable", f"--image-format {image_format} cannot be written by this build: a "
+                       "required image library is missing.")
 
     media_exts = IMAGE_EXTS | VIDEO_EXTS
     unsupported = [
@@ -392,6 +428,8 @@ def _compress(ctx) -> dict:
         "res": res_label, "video_max_width": video_width, "image_res": img_label, "image_max_size": image_size,
         "image_quality": "auto" if image_quality is None else image_quality, "audio_bitrate": spec["audio"],
         "remove_audio": remove_audio, "subfolders": subfolders, "gpu": gpu_choice,
+        "target_size": target_setting, "target_bytes": target_bytes, "image_format": image_format,
+        "metadata": metadata_name,
     }
     base = {"output_dir": out_dir, "settings": settings_echo}
     warnings: list[str] = []
@@ -450,6 +488,9 @@ def _compress(ctx) -> dict:
         "image_quality": image_quality,
         "fps": None,
         "remove_audio": remove_audio,
+        "target_bytes": target_bytes,
+        "image_format": image_format,
+        "metadata": metadata,
         "overrides": {},
         "keep_order": True,
         "lang": "en",  # hata ayrıntıları İngilizce
@@ -670,6 +711,19 @@ def build_commands() -> list[Command]:
                 Option("--gpu", "Video encoder family. auto picks the best working GPU encoder and falls back to "
                        "the CPU. Default: auto.", "MODE", GPU_CHOICES, "auto"),
                 Option("--remove-audio", "Drop the audio track from videos."),
+                Option("--target-size", "Largest size of every output file: discord (10 MB), email (20 MB), "
+                       "whatsapp (64 MB), off, or a size such as 25MB, 8.5MB or 500KB (a bare number is MB). Videos "
+                       "larger than the limit get a bit rate that fits (two passes with the CPU H.264 encoder) and, "
+                       "when the bit rate is low, a lower resolution and 30 fps; smaller videos are compressed "
+                       "normally. Photos lose quality first, then size. 1 MB = 1,000,000 bytes. Default: off.",
+                       "SIZE", convert=_target_size),
+                Option("--image-format", "Photo output format. original keeps each photo's format (HEIC and PNG "
+                       "without transparency become JPEG); jpeg, webp, avif and jxl convert every photo (transparent "
+                       "areas become white in JPEG). Default: original.", "FORMAT", IMAGE_FORMATS, "original"),
+                Option("--metadata", "keep: EXIF, color profile and, for videos, the capture date stay. "
+                       "strip-location: GPS/location is removed from photos and videos, the rest stays. strip-all: "
+                       "all EXIF and video metadata is removed; the color profile stays. Default: keep.", "MODE",
+                       tuple(METADATA_CHOICES), "keep"),
                 Option("--subfolders", "Also process files in subfolders of the given folders (the folder layout "
                        "is kept in the output)."),
             ],
@@ -677,13 +731,17 @@ def build_commands() -> list[Command]:
                 f"{p} --cli compress \"D:\\Videos\\clip.mp4\" --out \"D:\\Small\"",
                 f"{p} --cli compress \"D:\\Phone\" --subfolders --profile fast --out \"D:\\Small\"",
                 f"{p} --cli compress a.mov b.jpg --codec hevc --crf 26 --res 1080p --gpu auto --result result.json",
+                f"{p} --cli compress \"D:\\Videos\\clip.mp4\" --target-size discord --metadata strip-location",
+                f"{p} --cli compress \"D:\\Photos\" --image-format webp --target-size 500KB --out \"D:\\Web\"",
             ],
             result=(
                 "Progress lines (event=progress) by stage: prepare, start, file_start, file_progress (videos: "
                 "percent, eta_seconds), file_done; each also carries overall_percent and overall_eta_seconds. "
                 "Result: output_dir, settings, files[] (input, output, kind, status ok|skipped|failed|cancelled, "
                 "input_bytes, output_bytes, saved_bytes, ratio = output/input, saved_percent, seconds; videos: "
-                "method, encoder, kept_original; skipped: reason; failed: error), totals, optional warnings. If any "
+                "method, encoder, kept_original, fit (when --target-size re-encoded it: target_bytes, video_kbps, "
+                "audio_kbps, max_width, fps, attempts, two_pass); skipped: reason; failed: error), totals, optional "
+                "warnings. If any "
                 "file failed: ok=false, error.code files_failed, with the same fields."
             ),
         ),

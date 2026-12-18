@@ -25,10 +25,12 @@ English | [Türkçe](README.tr.md)
 
 - **One queue for photos and videos.** Drop files or whole folders; every file shows its own status and size change, and the job ends with a total saving and the elapsed time.
 - **Profiles instead of knobs.** Balanced (recommended), Quick Share, High Quality and Custom. Changing any value by hand switches the profile to Custom.
+- **Size limits for sharing.** Pick Discord (10 MB), Email (20 MB), WhatsApp (64 MB) or type your own limit: every photo and video is made to fit, with the bit rate, and only if needed the resolution, chosen for it.
 - **Video with H.264, HEVC or AV1.** H.264 output is always 8-bit 4:2:0, so 10-bit sources such as iPhone HDR clips become files that open on common devices. Videos are never upscaled.
 - **GPU encoding when it works, CPU when it does not.** NVIDIA NVENC, AMD AMF and Intel QSV are detected automatically; a failed hardware attempt is retried and finally falls back to the CPU encoder.
 - **Live preview and compare.** Move the quality slider and see the result; hold Space to flip to the original.
 - **Trim and per-file exceptions.** Compress only part of a video, or give selected files their own resolution, frame rate or audio setting.
+- **Location stays private if you want.** Keep all metadata, remove only the GPS location, or remove everything, for photos and videos alike.
 - **Nothing is overwritten.** Outputs are written to a temporary file and renamed when complete; a file that already exists in the output folder is skipped. Originals are never touched or deleted.
 
 ## Features
@@ -45,8 +47,10 @@ English | [Türkçe](README.tr.md)
 | Audio | 96k, 128k or 192k, or remove the audio completely |
 | Speed preset | From "Super fast" to "Slower", default "Slow" (better compression) |
 | Trim | Right-click a video, **Trim…**: pick a start and an end (frames at both ends are shown); only that part is compressed |
+| Size limit | Discord 10 MB, Email 20 MB, WhatsApp 64 MB or your own value (1 MB = 1,000,000 bytes). The limit is only a ceiling: every video is first compressed normally and keeps that result if it fits. If the output is heading over the limit (checked early during the encode), the video gets a bit rate that fits instead; the CPU H.264 encoder uses two passes, the other encoders one pass with a check, and a second try with a lower rate if the result is too big. When the bit rate gets low, the resolution steps down (1080p, 720p, 480p, ...) and the frame rate is halved (60 to 30, 50 to 25). A fixed bit rate you chose is never exceeded |
+| Metadata | Keep (the capture date and the rest are copied), Remove Location (GPS only) or Remove All |
 
-Container handling: the extension is kept. `.avi` always becomes `.mp4`, and `.mov` becomes `.mp4` when AV1 is selected, because those containers cannot carry the result. If the output would not be smaller than the source, the original is copied instead (not when you trimmed or removed audio).
+Container handling: the extension is kept. `.avi` always becomes `.mp4`, and `.mov` becomes `.mp4` when AV1 is selected, because those containers cannot carry the result. If the output would not be smaller than the source, the original is copied instead (not when you trimmed, removed audio or asked for metadata to be removed).
 
 ### Images
 
@@ -55,8 +59,9 @@ Container handling: the extension is kept. `.avi` always becomes `.mp4`, and `.m
 | Input formats | JPEG, PNG, WebP, HEIC / HEIF, AVIF, JPEG XL |
 | Quality | Automatic (chosen from the file size) or a fixed value |
 | Maximum size | 1920 px, 2400 px, 3840 px, Original, or a value you type; applies to the longest side |
-| Output format | JPEG stays JPEG, WebP stays WebP, AVIF stays AVIF, JPEG XL stays JPEG XL. HEIC / HEIF and PNG files without transparency become JPEG; PNG files with transparency stay PNG (palette) |
-| Metadata | EXIF orientation is applied; EXIF and the ICC profile are kept for JPEG output, the ICC profile for the other formats |
+| Output format | **Original**: JPEG stays JPEG, WebP stays WebP, AVIF stays AVIF, JPEG XL stays JPEG XL; HEIC / HEIF and PNG files without transparency become JPEG, PNG files with transparency stay PNG (palette). Or convert every photo to **JPEG**, **WebP**, **AVIF** or **JPEG XL**; transparent areas become white in JPEG and stay transparent in the others |
+| Size limit | The same limit as for videos: quality is lowered first, the picture is made smaller only if that is not enough |
+| Metadata | EXIF orientation is applied. **Keep**: EXIF and the ICC profile stay (EXIF also in WebP and AVIF output). **Remove Location**: only the GPS data is removed. **Remove All**: no EXIF; the ICC profile stays so colors do not shift. JPEG XL output carries no EXIF |
 
 The live preview can compare JPEG, WebP, AVIF and JPEG XL for the same image before you commit to a quality value.
 
@@ -64,7 +69,7 @@ The live preview can compare JPEG, WebP, AVIF and JPEG XL for the same image bef
 
 | Feature | Details |
 | --- | --- |
-| Adding files | Drag and drop, **File** menu (**Choose Files…**, **Choose Folder…**), subfolders optional |
+| Adding files | Drag and drop, **File** menu (**Choose Files…**, **Choose Folder…**), subfolders optional, or right-click in File Explorer, **Send to > MediaCompressor** (turn it on in Settings). Files sent while a job runs are added when it ends |
 | Queue | Drag to reorder, remove entries (the original file is not deleted), **Retry Failed**, two columns when the window is wide |
 | Exceptions | Right-click selected files, **Apply Exception**: own resolution, frame rate or audio (keep / remove). Also possible for files that have not started yet while a job runs |
 | Remaining time | Estimated from the amount of work (bytes), with images and videos measured separately; shown after the first 1% |
@@ -140,10 +145,10 @@ Command line: `MediaCompressor.exe --minimized` (or `py -3.13 main.py --minimize
 | Where | Option |
 | --- | --- |
 | Settings | Language (Auto, Türkçe, English), Theme (System, Dark, Light), Color |
-| Settings | Start at Login (off by default), Show Notifications |
+| Settings | Start at Login (off by default), Show Notifications, Show in Send To Menu (off by default) |
 | Settings | Check for Updates Automatically, Install Updates Automatically, Check for Updates |
-| Main window | Profile, File Type, Output Folder, Video and Image limits, Video Codec, Open Folder When Finished |
-| Advanced Settings | Bitrate, Quality (CRF), Processing Speed, Audio, Frame Rate, GPU, Remove Audio, Process Subfolders, Automatic Image Quality |
+| Main window | Profile, Size Limit, File Type, Output Folder, Video and Image limits, Video Codec, Image Format, Open Folder When Finished |
+| Advanced Settings | Bitrate, Quality (CRF), Processing Speed, Audio, Frame Rate, GPU, Metadata, Remove Audio, Process Subfolders, Automatic Image Quality |
 
 Settings live in `%APPDATA%\MediaCompressor\config.json`; logs and crash reports in `%LOCALAPPDATA%\MediaCompressor\logs`. On macOS and Linux the app uses `~/Library/Application Support` and `~/Library/Logs`, or the XDG folders.
 
@@ -155,7 +160,7 @@ Every line on stdout is one JSON object: progress lines `{"event":"progress",...
 
 | Command | What it does |
 | --- | --- |
-| `compress <file or folder>...` | Compresses photos and videos. Options: `--profile fast\|balanced\|quality`, `--out FOLDER`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders` |
+| `compress <file or folder>...` | Compresses photos and videos. Options: `--profile fast\|balanced\|quality`, `--out FOLDER`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders`, `--target-size discord\|email\|whatsapp\|25MB\|500KB`, `--image-format original\|jpeg\|webp\|avif\|jxl`, `--metadata keep\|strip-location\|strip-all` |
 | `probe <file>` | Duration, codec, resolution, bit rate and size of a file |
 | `profiles` | The exact settings of each profile |
 | `encoders` | The GPU and CPU video encoders that work on this PC |
@@ -193,6 +198,7 @@ mediacompressor/
 │   │   ├── image_compressor.py  Pillow / piexif pipeline (JPEG, PNG, WebP, HEIC, AVIF, JPEG XL)
 │   │   ├── job_manager.py       JobWorker: runs the queue, parallel images, per-file exceptions
 │   │   ├── profiles.py          profile and resolution tables (window and command line)
+│   │   ├── target_size.py       size limits: presets, bit rate / resolution / frame rate plan for a target size
 │   │   ├── atomic_output.py     temp file + rename writes
 │   │   ├── eta.py               work-weighted remaining-time estimate
 │   │   └── workers.py           background worker base and safe shutdown
@@ -211,6 +217,8 @@ mediacompressor/
 │       ├── theme_manager.py     light / dark themes and accent colors
 │       ├── updater.py, update_installer.py, self_update.py, remote_notice.py   update flow and notices
 │       ├── startup.py, autostart_unix.py   start at login (Windows Run key, LaunchAgent, XDG autostart)
+│       ├── send_to.py           File Explorer Send To shortcut (create, remove, follow a moved exe)
+│       ├── instance_message.py, instance_link.py   second launch: per-user channel, paths handed to the running copy and acknowledged
 │       ├── process.py, notify.py, helpers.py, logger.py, crashlog.py, platform_utils.py, timecode.py
 └── tests/                   unittest suite (offscreen Qt)
 ```
