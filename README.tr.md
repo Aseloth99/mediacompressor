@@ -1,269 +1,239 @@
 <div align="center">
 
+# Medya Sıkıştırıcı
+
+**Fotoğraf, video ve sesler, kötü görünmeden olabildiğince küçük. Kendi bilgisayarınızda, hesapsız, sınırsız.**
+
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
+![Built with Rust](https://img.shields.io/badge/built%20with-Rust-B7410E?logo=rust&logoColor=white)
+![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![Svelte 5](https://img.shields.io/badge/Svelte-5-FF3E00?logo=svelte&logoColor=white)
+
 [English](README.md) | Türkçe
-
-# MediaCompressor
-
-**Telefon ve kameradan gelen fotoğraf ve videoları, FFmpeg ve isteğe bağlı ekran kartı kodlamasıyla paylaşıma ya da arşive uygun boyuta küçültür.**
-
-![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-green)
-![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
-![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
-![Arayüz: PyQt6](https://img.shields.io/badge/aray%C3%BCz-PyQt6-41CD52?logo=qt&logoColor=white)
-![Motor: FFmpeg](https://img.shields.io/badge/motor-FFmpeg-007808?logo=ffmpeg&logoColor=white)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mediacompressor-dark.webp">
-  <img alt="MediaCompressor ana penceresi: tamamlanmış fotoğraf ve video kuyruğu" src="docs/images/mediacompressor-light.webp" width="900">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/mediacompressor-light.webp">
+  <img src="docs/images/mediacompressor-dark.webp" alt="Her dosyanın ne kadar küçüleceğini gösteren liste ve yanında ayarlar" width="860">
 </picture>
 
 </div>
 
-> Yukarıdaki pencerede uydurma dosya adları ve boyutlar var. Arayüz Türkçe ve İngilizce olarak sunulur; ekran görüntüsü Türkçedir.
+Medya Sıkıştırıcı bir Windows masaüstü uygulamasıdır. Pencereye dosya ya da klasör bırakın; her satır, dosyanın ne kadar
+küçüleceğini hemen söyler. **Başlat** deyin, bitsin. Asıl dosyalara dokunulmaz.
 
-## Öne Çıkanlar
+2. sürüm Rust ile baştan yazıldı (Tauri 2 ve Svelte 5 arayüzü). 1. sürümün ayarları olduğu gibi kalır.
 
-- **Fotoğraf ve video tek kuyrukta.** Dosya ya da klasörleri bırakırsınız; her dosyanın kendi durumu ve boyut farkı görünür, iş sonunda toplam kazanç ve geçen süre yazılır.
-- **Ayar yerine profil.** Dengeli (Önerilen), Hızlı Paylaşım, Yüksek Kalite ve Özel. Bir değeri elle değiştirdiğinizde profil kendiliğinden Özel'e geçer.
-- **Paylaşım için boyut sınırı.** Discord (10 MB), E-posta (20 MB), WhatsApp (64 MB) ya da kendi sınırınız: her fotoğraf ve video sığacak şekilde sıkıştırılır; bit hızı, gerekirse çözünürlük buna göre seçilir.
-- **H.264, HEVC ya da AV1 video.** H.264 çıktısı her zaman 8-bit 4:2:0'dır; iPhone HDR gibi 10-bit kaynaklar yaygın cihazlarda açılan dosyalara dönüşür. Video hiçbir zaman büyütülmez.
-- **Ekran kartı çalışıyorsa ekran kartı, çalışmıyorsa işlemci.** NVIDIA NVENC, AMD AMF ve Intel QSV kendiliğinden algılanır; donanım denemesi başarısız olursa yeniden denenir, en sonunda işlemci kodlayıcısına geçilir.
-- **Canlı önizleme ve karşılaştırma.** Kalite çubuğunu oynatırken sonucu görürsünüz; Boşluk tuşuna basılı tutarak orijinale geçersiniz.
-- **Kırpma ve dosyaya özel istisna.** Videonun yalnızca bir bölümünü sıkıştırabilir, seçili dosyalara kendi çözünürlüğünü, kare hızını ya da ses ayarını verebilirsiniz.
-- **İsterseniz konum gizli kalır.** Fotoğraf ve videolarda üst verinin tümünü koruyabilir, yalnızca GPS konumunu ya da hepsini silebilirsiniz.
-- **Hiçbir şey ezilmez.** Çıktı önce geçici dosyaya yazılır, bitince asıl adına taşınır; çıkış klasöründe zaten var olan dosya atlanır. Orijinallere dokunulmaz, silinmez.
+> Bu sayfadaki görüntülerde uydurma dosya adları ve boyutlar var. Arayüz Türkçe ve İngilizcedir.
+
+## Öne çıkanlar
+
+- **Akıllı Kalite.** Tahmin edilecek bir sayı yok. Her fotoğraf, algısal bir puan
+  ([SSIMULACRA 2](https://github.com/cloudinary/ssimulacra2)) farkın normal boyutta görülmediğini söyleyene kadar denenir;
+  her videonun birkaç kısa parçası denenip puanlanır ve kalite o videoya göre seçilir. Üç düzey: Küçük, Dengeli, Kayıpsıza
+  Yakın.
+- **Başlamadan bilirsiniz.** Liste her dosyanın alacağı boyutu gösterir. Küçülmeyecek dosya işaretlenir ve olduğu gibi kalır.
+- **Önce karşılaştırın.** Aslı ve sonucu tek çizginin iki yanında; fotoğraflar için de, oynayan bir video parçası için de,
+  yakınlaştırarak. Öbür fotoğraf biçimlerinin boyutları yanda yazar; seçiminizi tek tıkla hepsine ya da yalnızca o dosyaya
+  uygularsınız.
+- **Hazır ayarlar**: WhatsApp, e-posta, Discord, Instagram, web, arşiv ve sizin kendi ayarlarınız.
+- **Tutan boyut sınırı.** 10 MB, 20 MB, 64 MB ya da kendi sayınız: bit hızı, çözünürlük ve kare hızı buna göre seçilir.
+- **Hızlı.** Videoları NVIDIA, AMD ya da Intel ekran kartı kodlar, kart yetiyorsa birkaçını aynı anda; fotoğraflar bütün
+  işlemci çekirdeklerini kullanır. Kart yapamazsa işlemci kendiliğinden devralır.
+  Bu sırada bilgisayarı kullanıyorsanız öteki programlara yol verir.
+- **Küçültmekten fazlası.** Kırpın; videoyu GIF'e, hareketli WebP'ye ya da yalnızca sesine çevirin; HEIC'i JPEG'e, her şeyi
+  WebP, AVIF ya da JPEG XL'e çevirin; konumu silin; HDR videoları sıradan ekranlarda doğru oynar hâle getirin.
+- **İsterseniz kendiliğinden.** İzlenen klasör, Gezgin'in sağ tık menüsü ve *Bitince*: uyku ya da kapatma.
+- **İki tasarım**, Neumorfik ve Cam; ikisi de açık, koyu ya da sistem temasında, on vurgu rengiyle.
+- **Komut satırı**: betikler ve yapay zekâ araçları için (`--cli`, JSON Lines).
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mediacompressor-dark-karsilastir.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/mediacompressor-light-karsilastir.webp">
+  <img src="docs/images/mediacompressor-dark-karsilastir.webp" alt="Öncesi ve sonrası tek çizginin iki yanında; sağda öbür biçimler ve boyutları" width="860">
+</picture>
+</div>
 
 ## Özellikler
 
+### Fotoğraf
+
+| | |
+|---|---|
+| Okur | JPEG, PNG, WebP, HEIC / HEIF, AVIF, JPEG XL, BMP, TIFF |
+| Yazar | Aynı biçim ya da JPEG, PNG, WebP, AVIF, JPEG XL. "Aynı biçim" seçiliyken HEIC, BMP ve TIFF JPEG olur. Ekran görüntüleri ve çizimler keskin kalır: JPEG'den iyiyse küçük bir PNG olurlar. |
+| Kalite | Akıllı (üç düzey) ya da 1-100 arası bir sayı. Yeniden kodlayarak küçülmeyen JPEG, tek pikseline dokunulmadan daha sıkı paketlenir. |
+| Boyut | En uzun kenar: 1080p'den 4K'ya, kendi sayınız ya da aslınınki. Hiçbir şey büyütülmez. |
+| Üst veri | Hepsi kalsın, yalnızca konum silinsin ya da hepsi silinsin. Renk profili her zaman kalır, yön uygulanır. |
+
 ### Video
 
-| Ayar | Seçenekler |
-| --- | --- |
-| Girdi kapsayıcıları | `.mp4`, `.mov`, `.mkv`, `.avi`, `.m4v` |
-| Kodek | H.264 (her yerde açılır), H.265 / HEVC (aynı kalitede daha küçük), AV1 (en küçük, yalnızca yeni cihazlar açar) |
-| Kalite | Kalite değerine (CRF) bağlı otomatik bitrate ya da sabit bitrate (1500k, 2000k, 2500k, 4000k) |
-| En Yüksek Çözünürlük | 720p, 1080p, 1440p, Orijinal ya da kendi yazdığınız değer. Yalnızca genişliği sınırlar; daha küçük video olduğu gibi kalır |
-| Kare Hızı | Orijinal, 60, 30, 25 ya da 24 fps. Yalnızca düşürür |
-| Ses | 96k, 128k ya da 192k; ya da sesi tamamen kaldırma |
-| Hız | "Çok hızlı"dan "Daha yavaş"a; varsayılan "Yavaş" (daha iyi sıkıştırma) |
-| Kırpma | Videoya sağ tık > **Kırp…**: başlangıç ve bitiş seçilir (iki uçtaki kare görünür), yalnızca o bölüm sıkıştırılır |
-| Boyut sınırı | Discord 10 MB, E-posta 20 MB, WhatsApp 64 MB ya da kendi değeriniz (1 MB = 1.000.000 bayt). Sınır yalnızca bir tavandır: her video önce normal sıkıştırılır, sonuç sığıyorsa o kalır. Çıktı sınırı aşacak gibiyse (kodlamanın başında anlaşılır) videoya sığan bir bit hızı verilir; işlemcideki H.264 kodlayıcı iki geçiş yapar, diğerleri tek geçişten sonra boyutu denetler ve sonuç büyük çıkarsa daha düşük hızla yeniden dener. Bit hızı düştükçe çözünürlük basamak basamak iner (1080p, 720p, 480p, ...) ve kare hızı yarıya iner (60'tan 30'a, 50'den 25'e). Seçtiğiniz sabit bit hızı aşılmaz |
-| Üst veri | Koru (çekim tarihi ve diğerleri kopyalanır), Konumu Sil (yalnızca GPS) ya da Tümünü Sil |
+| | |
+|---|---|
+| Okur | MP4, MOV, MKV, AVI, M4V, WebM, WMV, FLV, MPEG, MTS / M2TS / TS, 3GP ve hareketli GIF |
+| Kodek | H.264 (her yerde oynar), HEVC (daha küçük), AV1 (en küçük) |
+| Kalite | Akıllı (üç düzey), bir kalite sayısı ya da sabit bit hızı |
+| Boyut | 480p'den 4K'ya, kendi sayınız ya da aslınınki. En uzun kenarı sınırlar; dik çekilmiş telefon videosu biçimini korur |
+| Kare hızı | En çok 60, 30, 25, 24 ya da kendi sayınız |
+| Ses | Zaten küçükse aynen alınır; değilse seçtiğiniz bit hızında AAC; ya da kaldırılır |
+| Sonuç | Video, yalnızca ses, GIF ya da hareketli WebP. Her dosyanınki ayrı olabilir |
+| HDR | HEVC ve AV1'de korunur; H.264 için sıradan renklere doğru biçimde çevrilir |
 
-Kapsayıcı davranışı: uzantı korunur. `.avi` her zaman `.mp4` olur; AV1 seçilince `.mov` da `.mp4` olur, çünkü bu kapsayıcılar sonucu taşıyamaz. Çıktı kaynaktan küçük olmayacaksa orijinal kopyalanır (kırptıysanız, sesi kaldırdıysanız ya da üst verinin silinmesini istediyseniz kopyalanmaz).
+### Ses
 
-### Resim
+MP3, M4A, AAC, WAV, FLAC, OGG, Opus, WMA ve AIFF dosyaları AAC, MP3 ya da Opus olur, ya da aynı biçimde daha düşük bit
+hızıyla kalır.
 
-| Ayar | Seçenekler |
-| --- | --- |
-| Girdi biçimleri | JPEG, PNG, WebP, HEIC / HEIF, AVIF, JPEG XL |
-| Kalite | Otomatik (dosya boyutuna göre seçilir) ya da sabit değer |
-| En Büyük Boyut | 1920 px, 2400 px, 3840 px, Orijinal ya da kendi yazdığınız değer; en uzun kenara uygulanır |
-| Çıktı biçimi | **Orijinal**: JPEG JPEG kalır, WebP WebP, AVIF AVIF, JPEG XL JPEG XL; HEIC / HEIF ve saydamlığı olmayan PNG dosyaları JPEG olur, saydamlığı olan PNG dosyaları PNG (palet) kalır. Ya da her fotoğrafı **JPEG**, **WebP**, **AVIF** veya **JPEG XL**'e dönüştürün; saydam alanlar JPEG'de beyaz olur, diğerlerinde saydam kalır |
-| Boyut sınırı | Videolardaki sınırın aynısı: önce kalite düşürülür, yetmezse resim küçültülür |
-| Üst veri | EXIF yönü uygulanır. **Koru**: EXIF ve ICC profili kalır (WebP ve AVIF çıktısında da EXIF yazılır). **Konumu Sil**: yalnızca GPS bilgisi silinir. **Tümünü Sil**: EXIF yazılmaz; renkler kaymasın diye ICC profili kalır. JPEG XL çıktısı EXIF taşımaz |
+### Liste
 
-Canlı önizleme, bir kalite değerine karar vermeden önce aynı resmi JPEG, WebP, AVIF ve JPEG XL olarak karşılaştırabilir.
+| | |
+|---|---|
+| Ekleme | Sürükleyip bırakma, **Dosya Ekle**, **Klasör Ekle**, kopyalanan dosya ve görüntüler için Ctrl+V, ya da Gezgin'in sağ tık menüsü (başta kapalı) |
+| Büyük listeler | Binlerce dosya sorun değil; arama, süzgeçler ve dört sıralama |
+| Ayrı ayarlar | Boyut, biçim, kalite, ses ve kırpma tek tek dosyalar için verilebilir. *Yalnızca Bunları Başlat* dediğini yapar |
+| Çalışırken | Duraklatın, sürdürün, bir dosyayı ya da hepsini durdurun, yeni dosya ekleyin. Kalan süre ölçülen hızdan hesaplanır |
+| Bitince | Klasörü açın, sonuçları kopyalayın ya da pencereden dışarı sürükleyin, olmayanları yeniden deneyin |
+| Nereye | Masaüstünde bir klasör, seçtiğiniz bir klasör, aslının yanına adına ek yapılarak ya da aslının yerine (aslı Geri Dönüşüm Kutusu'na gider) |
 
-### Kuyruk ve Çalışma Akışı
+Sonuç, kendi adını ancak tamamlanınca alır. Aynı adda dosya varsa atlanır ya da numara verilir; nasıl isterseniz. Dosya
+tarihleri korunabilir.
 
-| Özellik | Ayrıntı |
-| --- | --- |
-| Dosya ekleme | Sürükle-bırak, **Dosya** menüsü (**Dosya Seç…**, **Klasör Seç…**); alt klasörler isteğe bağlı. Ya da Dosya Gezgini'nde sağ tık > **Gönder > Medya Sıkıştırıcı** (Ayarlar'dan açılır); iş sürerken gönderilen dosyalar iş bitince eklenir |
-| Kuyruk | Sürükleyerek sıralama, kuyruktan çıkarma (orijinal dosya silinmez), **Hatalıları Tekrar Dene**; pencere genişse iki sütun |
-| İstisna | Seçili dosyalara sağ tık > **İstisna Uygula**: kendi çözünürlüğü, kare hızı ya da sesi (koru / kaldır). İş sürerken henüz başlamamış dosyalara da verilebilir |
-| Kalan Süre | Dosya sayısına değil iş miktarına (bayt) göre tahmin edilir; resim ve video hızı ayrı ölçülür; ilk %1'den sonra gösterilir |
-| Çıkış | Seçtiğiniz klasör ya da masaüstündeki `sıkıştırılmış` klasörü (arayüz İngilizceyse `compressed`) |
-| Ayarlar | Çözünürlük, kodek, kalite, ses, kare hızı, hız, GPU ve diğer seçimler yeniden açılışta aynı kalır |
-| Tepsi | Uygulama sistem tepsisinde yaşar; pencereyi kapatmak gizler. Tepsi menüsü: Göster/Gizle, Ayarlar, Tema, Dil, Çıkış. İş bitince masaüstü bildirimi verilir |
-| Görünüm | Sistem, açık ya da koyu tema; birkaç vurgu rengi; Türkçe ve İngilizce |
-
-### Güncelleme ve Duyurular
-
-Otomatik denetim açıkken uygulama günde bir kez `macik.com.tr`'ye yeni sürüm olup olmadığını sorar. Varsa başlık çubuğunda ve tepsi menüsünde **Güncelle · vX** düğmesi çıkar; güncelleme indirilir, sunucunun verdiği SHA-256 sağlama toplamıyla doğrulanır, açılır ve yerinde değiştirilir. **Güncellemeleri Otomatik Kur** açıksa uygulama kullanılmıyorken bu arka planda olur. Yeni sürüm açılışta iki kez ölürse önceki sürüm geri getirilir ve o sürüm bir daha önerilmez. Sunucu ayrıca pencerenin üstünde gösterilen, kapatılabilen tek satırlık bir duyuru da gönderebilir.
-
-İki anahtar da **Ayarlar**'dadır. Kaynaktan çalıştırdığınız ya da kendi derlediğiniz sürüm de aynı adrese bakar; bunu istemiyorsanız `src/core/app_info.py` içindeki `UPDATE_CHECK_URL` ve `UPDATE_ALLOWED_HOSTS` değerlerini değiştirin.
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mediacompressor-dark-calisiyor.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/mediacompressor-light-calisiyor.webp">
+  <img src="docs/images/mediacompressor-dark-calisiyor.webp" alt="Süren bir iş" width="860">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mediacompressor-dark-cam.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/mediacompressor-light-cam.webp">
+  <img src="docs/images/mediacompressor-dark-cam.webp" alt="Cam tasarımı" width="860">
+</picture>
+</div>
 
 ## Kurulum
 
-### Hazır Çalıştırılabilir Dosya
+**Resmî sürüm.** `MediaCompressor.exe` dosyasını [macik.com.tr](https://macik.com.tr) adresinden indirin. Tek dosyadır,
+kurulum istemez. Güncellemelerin yerine geçebilmesi için yazabildiğiniz bir klasöre koyun (örneğin Masaüstü). Microsoft Edge
+WebView2 Çalışma Zamanı gerekir; Windows 11'de ve güncel Windows 10'da zaten vardır.
 
-Windows sürümünü **<https://macik.com.tr>** adresinden indirin. Tek bir `.exe`'dir; kurulum gerekmez.
+Her [GitHub sürümünde](https://github.com/Aseloth99/mediacompressor/releases/latest) bu deponun o etiketteki kaynağından
+derlenmiş bir exe de bulunur. Güncellemelerini resmî sürümle aynı yerden alır.
 
-Her [GitHub sürümünde](https://github.com/Aseloth99/mediacompressor/releases/latest) o sürümün etiketindeki kaynaktan derlenmiş bir exe de bulunur. Güncellemelerini resmî sürümle aynı kanaldan alır.
+**Katılımsız kurulum:** aynı exe `MediaCompressor-Katılımsız.exe` adıyla kaydedilirse (adında "Katılımsız" ya da
+"Katilimsiz" geçmesi yeter) açılınca soru sormadan ve yönetici izni istemeden kendini geçerli kullanıcıya kurar:
+`%LOCALAPPDATA%\Programs\MediaCompressor` klasörüne yerleşir, Başlat menüsü ve masaüstü kısayolu ile Ayarlar > Uygulamalar'da
+bir kayıt alır; oradan kaldırılabilir (ya da `MediaCompressor.exe --kaldir`, sessiz kaldırma için `--sessiz`). Başka bir adla
+taşınabilir uygulama olarak çalışır.
 
-**Katılımsız kurulum:** aynı exe `MediaCompressor-Katılımsız.exe` adıyla kaydedilip (adında "Katılımsız" ya da "Katilimsiz" geçmesi yeter) açılınca programı bu kullanıcıya kurar; soru sormaz, yönetici izni istemez: `%LOCALAPPDATA%\Programs\MediaCompressor` klasörüne kopyalanır, Başlat menüsü ve masaüstü kısayolu ile Ayarlar > Uygulamalar'da bir kaydı olur, oradan kaldırılabilir (ya da `MediaCompressor.exe --kaldir`; sessiz kaldırma için `--sessiz` eklenir). Başka bir adla exe taşınabilir olarak çalışır.
+### ffmpeg
 
-### Kaynaktan
+Fotoğraflar için başka bir şey gerekmez. Video ve sesleri [ffmpeg](https://ffmpeg.org) işler; bu depoda bulunmaz. Uygulama
+`ffmpeg.exe` ve `ffprobe.exe` dosyalarını önce `PATH` üzerinde, sonra kendi klasöründe
+(`%LOCALAPPDATA%\MediaCompressor\ffmpeg`) ve exe'nin yanında arar. Yoksa [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)
+adresindeki "release-essentials" derlemesini indirmeyi önerir ve yanında yayımlanan SHA-256 değeriyle doğrular. Siz
+istemeden hiçbir şey inmez. O derlemelerin kendi lisans koşulları vardır.
 
-Python 3.13 gerekir (kodun geliştirildiği ve denendiği sürüm).
+Nerede ne durur:
+
+| Ne | Nerede |
+|---|---|
+| Ayarlar | `%APPDATA%\MediaCompressor\config.json` (1. sürümle aynı dosya) |
+| Günlük, yapıştırılan görüntüler, ffmpeg | `%LOCALAPPDATA%\MediaCompressor\` |
+| Sonuçlar | Başka yer seçmezseniz Masaüstü'nde `sıkıştırılmış` (arayüz İngilizceyse `compressed`) |
+
+### Klavye kısayolları
+
+| Tuşlar | İş |
+|---|---|
+| `Ctrl+O`, `Ctrl+Shift+O` | Dosya ekle, klasör ekle |
+| `Ctrl+V` | Kopyalananı ekle |
+| `Ctrl+A`, `Delete` | Hepsini seç, seçilenleri listeden kaldır |
+| `Ctrl+F` | Listede ara |
+| `Ctrl+Enter` | Başlat |
+| `Ctrl+,` | Ayarlar |
+| `Ctrl+Q` | Çık (pencereyi kapatmak yalnızca gizler) |
+
+## Güncellemeler ve duyurular
+
+Medya Sıkıştırıcı günde bir kez `https://macik.com.tr/api/updates/check` adresine yeni sürüm olup olmadığını sorar (Ayarlar →
+Güncellemeler'den kapatabilir ya da **Güncellemeleri Denetle** ile kendiniz sorabilirsiniz). İstekte uygulamanın adı ve
+sürümü bulunur, başka bir şey değil.
+
+- İndirme adresi `https` olmalı ve `macik.com.tr`'ye ait olmalıdır; dosya bu işlemciye uygun bir Windows programı olmalı ve
+  sunucunun gönderdiği SHA-256 değeriyle eşleşmelidir.
+- Çalışan exe yerinde değiştirilir ve uygulama yeniden açılır. Yeni sürüm iki kez açılamazsa önceki geri gelir ve o sürüm bir
+  daha önerilmez.
+- **Güncellemeleri Otomatik Kur** açıkken güncelleme, hiçbir dosya küçültülmüyorken ve pencere kapalıyken kendiliğinden
+  kurulur. Siz istemedikçe hiçbir güncelleme süren bir işi kesmez.
+
+Sunucu bir duyuru da gönderebilir: pencerenin üstünde tek satır düz yazı; kapatınca bir daha gelmez.
+
+## Komut satırı (betikler ve yapay zekâ için)
+
+`MediaCompressor.exe --cli <komut> [seçenekler]` pencere açmadan çalışır: tepsi simgesi, bildirim ve güncelleme denetimi
+yoktur. Standart çıktıdaki her satır bir JSON nesnesidir: ilerleme satırları `{"event":"progress",...}` ve en sonda tek bir
+sonuç, `{"ok":true,...}` ya da `{"ok":false,"error":{"code":"...","message":"..."}}`. Anahtarlar İngilizcedir. Çıkış kodları:
+`0` başarılı, `1` iş olmadı, `2` yanlış komut, seçenek ya da değer. `--result DOSYA` sonucu bir JSON dosyasına da yazar.
+
+| Komut | Ne yapar |
+| --- | --- |
+| `compress <dosya veya klasör>... [seçenekler]` | Pencereyle aynı motor. `--profile`, `--level`, `--codec`, `--crf`, `--res`, `--fps`, `--image-format`, `--image-res`, `--image-quality`, `--audio-format`, `--make video\|audio\|gif\|webp`, `--trim BAŞ-SON`, `--target-size`, `--metadata`, `--gpu`, `--remove-audio`, `--subfolders`; nereye: `--out KLASÖR` ya da `--beside`, `--on-exists skip\|rename` |
+| `estimate <dosya veya klasör>...` | Dosyalar bu seçeneklerle ne kadar küçülürdü; hiçbir şey yazılmaz |
+| `probe <dosya>` | Süre, kodek, çözünürlük, bit hızı, HDR, ses kanalları |
+| `profiles` | Hazır ayarlar ve tam değerleri |
+| `encoders` | Bu bilgisayarda çalışan video kodlayıcıları |
+| `install-ffmpeg` | ffmpeg yoksa indirir |
+| `help [komut]` | Bütün komutlar, seçenekler ve örnekler, JSON olarak |
+| `version` | Uygulamanın sürümü |
+
+```powershell
+PS> $r = .\MediaCompressor.exe --cli compress "D:\Tatil" --out D:\Kucuk --profile web | Select-Object -Last 1 | ConvertFrom-Json
+PS> $r.ok
+True
+```
+
+`cmd.exe` içinde sonucu beklemek için `start /wait` kullanın ya da çıktıyı yönlendirin. `Ctrl+C` işi temiz bitirir: yarım
+dosyalar silinir ve sonuç `cancelled` der.
+
+## Kaynaktan derleme
+
+Gerekenler: Windows 10 ya da 11, [Rust](https://rustup.rs) (sürüm `rust-toolchain.toml` içinde yazar, rustup kendisi kurar;
+Windows'taki her Rust programı gibi Visual Studio'nun C++ derleme araçlarını ister) ve [Node.js](https://nodejs.org) 22 ya da
+yenisi. Görüntü kodlayıcıları C kaynaklarından derlenir; `PATH` üzerinde [NASM](https://www.nasm.us) varsa daha hızlı olan
+yolları kullanırlar.
 
 ```powershell
 git clone https://github.com/Aseloth99/mediacompressor.git
 cd mediacompressor
-py -3.13 -m pip install -r requirements.txt
-py -3.13 main.py
+npm ci
+npm run build
+cargo build --release -p mediacompressor --features custom-protocol
 ```
 
-`requirements.txt` yalnızca çalıştırılabilir dosya derlemek için gereken PyInstaller'ı da içerir.
+Program `target\release\mediacompressor.exe` olur. Geliştirirken `npm run tauri dev` arayüzü canlı yenilemeyle açar; tek başına
+`npm run dev` arayüzü örnek verilerle tarayıcıda gösterir. Geliştirme derlemesi ayarlarını ve verilerini ayrı bir klasörde tutar ve
+kendini hiç güncellemez.
 
-### FFmpeg
-
-FFmpeg bu deponun parçası değildir. Uygulama `ffmpeg` ve `ffprobe`'u önce `PATH`'te, sonra kendi veri klasöründe (`%LOCALAPPDATA%\MediaCompressor\ffmpeg`), uygulamanın yanında (`ffmpeg` ya da `ffmpeg\bin` alt klasörü dahil) ve macOS ile Linux'ta olağan kurulum konumlarında (Homebrew, `/usr/bin`, ...) arar.
-
-- **Windows:** hiçbiri bulunmazsa bir şeritte **FFmpeg İndir** düğmesi çıkar. Düğme [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) üzerinden "release-essentials" derlemesini alır, yanında yayımlanan SHA-256 dosyasıyla doğrular ve uygulamanın veri klasörüne kurar. Düğmeye basmadığınız sürece hiçbir şey indirilmez. Kendi FFmpeg'inizi `PATH`'e koyup **Yeniden Tara**'ya (`F5`) da basabilirsiniz.
-- **macOS / Linux:** FFmpeg'i paket yöneticinizle kurun (`brew install ffmpeg`, `sudo apt install ffmpeg`, ...) ve **Yeniden Tara**'ya basın.
-
-Resimler FFmpeg'siz çalışır; video için FFmpeg gerekir. İndirdiğiniz ya da kurduğunuz FFmpeg derlemelerinin kendi lisans koşulları vardır.
-
-## Kullanım
-
-1. Fotoğraf, video ya da klasörleri pencereye bırakın ya da **Dosya Seç** / **Klasör Seç**'i kullanın.
-2. Bir profil seçin. Daha ince ayar için **Gelişmiş Ayarlar**'ı (bitrate, kalite, hız, ses, kare hızı, GPU) açın ya da ana ekrandan kodeği ve çözünürlükleri ayarlayın.
-3. Çıkış klasörüne bakın, sonra **Sıkıştırmayı Başlat**'a basın. **Durdur** işi bitirir; tamamlanmış dosyalar kalır.
-4. İş bitince **Çıktıyı Aç** sonuçları gösterir; **Hatalıları Tekrar Dene** başarısız dosyaları yeniden kuyruğa alır.
-
-Kuyruktaki bir dosyaya sağ tıklayınca **Canlı Önizleme / Karşılaştır**, **Kırp…** (videolar), **İstisna Uygula**, **Klasörde Göster** ve **Dosyayı Aç** çıkar.
-
-Komut satırı: `MediaCompressor.exe --minimized` (ya da `py -3.13 main.py --minimized`) tepside gizli başlatır. **Açılışta Başlat** bunu kullanır. İkinci bir kopya açılırsa çalışan kopya öne gelir. Betikler için [Komut satırı](#komut-satırı-betikler-ve-yapay-zekâ-için) bölümüne bakın.
-
-### Klavye Kısayolları
-
-| Kısayol | İşlev |
-| --- | --- |
-| `Ctrl+O` | Dosya seç |
-| `Ctrl+Shift+O` | Klasör seç |
-| `Ctrl+,` | Ayarlar |
-| `F1` | Hakkında |
-| `F5` | FFmpeg'i yeniden tara |
-| `Ctrl+Q` | Çıkış (pencerenin kapatma düğmesi ve `Alt+F4` tepsiye gizler) |
-| `Delete` / `Backspace` | Seçili kuyruk girdilerini çıkar |
-| `Space` (basılı tutulur, önizlemede) | Sıkıştırılmış sonuç yerine orijinali göster |
-
-### Ayarlar
-
-| Nerede | Seçenek |
-| --- | --- |
-| Ayarlar | Dil (Otomatik, Türkçe, English), Tema (Sistem, Koyu, Açık), Renk |
-| Ayarlar | Açılışta Başlat (varsayılan kapalı), Bildirimleri Göster, Gönder Menüsünde Göster (varsayılan kapalı) |
-| Ayarlar | Güncellemeleri Otomatik Kontrol Et, Güncellemeleri Otomatik Kur, Kontrol Et |
-| Ana pencere | Profil, Boyut Sınırı, Dosya Türü, Çıkış Klasörü, Video ve Resim sınırları, Video Kodeği, Resim Biçimi, Bitince Klasörü Aç |
-| Gelişmiş Ayarlar | Bitrate, Kalite (CRF), İşleme Hızı, Ses, Kare Hızı (FPS), GPU, Üst Veri, Sesi Kaldır (Sessiz Video), Alt Klasörleri İşle (Sıkıştırılmış Hariç), Resim Kalitesi Otomatik |
-
-Ayarlar `%APPDATA%\MediaCompressor\config.json` dosyasındadır; günlükler ve çökme kayıtları `%LOCALAPPDATA%\MediaCompressor\logs` içindedir. macOS ve Linux'ta uygulama `~/Library/Application Support` ile `~/Library/Logs` ya da XDG klasörlerini kullanır.
-
-## Komut satırı (betikler ve yapay zekâ için)
-
-`MediaCompressor.exe --cli <komut> [seçenekler]` aynı sıkıştırma motorunu pencere açmadan çalıştırır: tepsi simgesi, bildirim ve güncelleme denetimi yoktur; pencerede kaydedilen ayarlar ne kullanılır ne değiştirilir. Pencere açıkken de çalışır. Kaynaktan: `py -3.13 main.py --cli <komut>`.
-
-stdout'taki her satır tek bir JSON nesnesidir: ilerleme satırları `{"event":"progress",...}` ve en sonda tek bir sonuç, `{"ok":true,...}` ya da `{"ok":false,"error":{"code":"...","message":"..."}}`. Anahtarlar İngilizcedir. Çıkış kodları: `0` başarılı, `1` iş başarısız, `2` yanlış komut, seçenek ya da değer. `--result DOSYA` sonucu ayrıca bir JSON dosyasına yazar.
-
-| Komut | Ne yapar |
-| --- | --- |
-| `compress <dosya ya da klasör>...` | Fotoğraf ve videoları sıkıştırır. Seçenekler: `--profile fast\|balanced\|quality`, `--out KLASÖR`, `--codec h264\|hevc\|av1`, `--crf N`, `--res 720p\|1080p\|1440p\|original`, `--image-res 1920\|2400\|3840\|original`, `--image-quality N`, `--gpu auto\|cpu\|nvenc\|amf\|qsv`, `--remove-audio`, `--subfolders`, `--target-size discord\|email\|whatsapp\|25MB\|500KB`, `--image-format original\|jpeg\|webp\|avif\|jxl`, `--metadata keep\|strip-location\|strip-all` |
-| `probe <dosya>` | Dosyanın süresi, kodeği, çözünürlüğü, bit hızı ve boyutu |
-| `profiles` | Her profilin birebir ayarları |
-| `encoders` | Bu bilgisayarda çalışan GPU ve CPU video kodlayıcıları |
-| `help [komut]` | Tüm komutlar, seçenekler ve örnekler (JSON) |
-| `version` | Uygulama sürümü |
+Sınamalar:
 
 ```powershell
-PS> $r = .\MediaCompressor.exe --cli compress "D:\Telefon" --subfolders --out "D:\Kucuk" | Select-Object -Last 1 | ConvertFrom-Json
-PS> $r.ok, $r.totals.ok, $r.totals.saved_percent
-True
-12
-76.7
+cargo test --workspace
+npm run check
+npm test
 ```
 
-`files` içindeki her dosya giriş ve çıkış yolunu, boyutları, `ratio` (çıkış / giriş) değerini ve videolarda kullanılan kodlayıcıyı bildirir; iş sürerken `file_progress` satırları yüzdeyi ve kalan süreyi taşır. `--out` verilmezse çıktı Masaüstündeki, sistem dilinde adlandırılan `sıkıştırılmış` (sistem İngilizceyse `compressed`) klasörüne gider (pencere kendi arayüz dilini kullanır); `--out` bir kaynağın klasörü olamaz. Çıktısı zaten olan dosya atlanır, üzerine yazılmaz; iki girdi aynı çıktı adını paylaşmaz (ikincisi `a (png).jpg` ya da `x (2).jpg` olur). Videolar FFmpeg ister, fotoğraflar istemez. stdout'taki ASCII dışı karakterler `\uXXXX` kaçışıyla yazılır; Windows PowerShell 5.1 de doğru okur. `cmd.exe`'de kabuğun sonucu beklemesi için `start /wait` kullanın ya da çıktıyı bir boruya verin. İşi durdurmak için süreci sonlandırın ya da terminalde `Ctrl+C`'ye basın: yarım yazılan dosya silinir ve sonuç `cancelled` bildirir.
-
-## Mimari
-
-```
-mediacompressor/
-├── main.py                  giriş noktası: tek kopya kilidi, tema, tepsi, güncelleme denetçisi
-├── MediaCompressor.spec     PyInstaller tanımı (Windows, tek dosya, pencereli)
-├── pack_dist.py             dist\MediaCompressor.exe dosyasını dist\MediaCompressor.zip içine paketler
-├── version_info.txt         Windows sürüm kaynağı (bir test app_info.VERSION ile eşitliğini denetler)
-├── requirements.txt
-├── assets/icons/            uygulama simgesi
-├── docs/images/             README ekran görüntüleri
-├── src/
-│   ├── cli.py               komut satırı (--cli): compress, probe, profiles, encoders
-│   ├── core/                sıkıştırma motoru
-│   │   ├── app_info.py          ad, sürüm, güncelleme adresi, klasör adları
-│   │   ├── ffmpeg_manager.py    FFmpeg'i bul / indir (SHA-256 denetimli)
-│   │   ├── gpu_detector.py      NVENC, AMF, QSV, VAAPI, VideoToolbox sondajı ve yedek yollar
-│   │   ├── video_compressor.py  FFmpeg komutu kurma, ilerleme ayrıştırma, GPU'dan CPU'ya düşme
-│   │   ├── image_compressor.py  Pillow / piexif hattı (JPEG, PNG, WebP, HEIC, AVIF, JPEG XL)
-│   │   ├── job_manager.py       JobWorker: kuyruğu çalıştırır, paralel resim, dosyaya özel istisna
-│   │   ├── profiles.py          profil ve çözünürlük tabloları (pencere ve komut satırı)
-│   │   ├── target_size.py       boyut sınırları: hazır değerler, hedef boyut için bit hızı / çözünürlük / kare hızı planı
-│   │   ├── atomic_output.py     geçici dosya + yeniden adlandırma ile yazma
-│   │   ├── eta.py               iş miktarına göre kalan süre tahmini
-│   │   └── workers.py           arka plan işçisi tabanı ve güvenli kapanış
-│   ├── gui/                 PyQt6 arayüzü
-│   │   ├── main_window.py       ana pencere, profiller, ayar toplama, güncelleme akışı
-│   │   ├── queue_panel.py       kuyruk listesi ve sağ tık menüsü
-│   │   ├── preview_dialog.py    canlı önizleme ve karşılaştırma
-│   │   ├── trim_dialog.py       video kırpma
-│   │   ├── advanced_dialog.py, settings_dialog.py, update_dialog.py, about_dialog.py
-│   │   ├── title_bar.py, chrome_dialog.py, message_box.py   çerçevesiz pencereler ve özel mesaj kutuları
-│   │   ├── tray.py, notice_bar.py, drop_zone.py, icons.py, path_label.py, res_combo.py
-│   └── utils/               ortak yardımcılar
-│       ├── cli_io.py            --cli altyapısı: JSON Lines çıktı, argüman ayrıştırma, konsola bağlanma
-│       ├── config.py            ayar dosyası (atomik kayıt, bozuk dosya karantinaya alınır)
-│       ├── locales.py           Türkçe / İngilizce metinler
-│       ├── theme_manager.py     açık / koyu temalar ve vurgu renkleri
-│       ├── updater.py, update_installer.py, self_update.py, remote_notice.py   güncelleme akışı ve duyurular
-│       ├── startup.py, autostart_unix.py   açılışta başlatma (Windows Run anahtarı, LaunchAgent, XDG autostart)
-│       ├── send_to.py           Dosya Gezgini Gönder kısayolu (oluşturma, silme, taşınan exe'yi izleme)
-│       ├── instance_message.py, instance_link.py   ikinci başlatma: kullanıcıya özel kanal, yollar çalışan kopyaya iletilir ve onaylanır
-│       ├── process.py, notify.py, helpers.py, logger.py, crashlog.py, platform_utils.py, timecode.py
-└── tests/                   unittest paketi (ekransız Qt)
-```
-
-```mermaid
-flowchart LR
-    M[main.py] --> W[MainWindow]
-    W --> Q[QueuePanel]
-    W -->|ayar sözlüğü| J[JobWorker]
-    C["cli.py (--cli)"] -->|ayar sözlüğü| J
-    J --> I[ImageCompressor<br/>Pillow]
-    J --> V[VideoCompressor]
-    V --> G[GpuDetector]
-    V --> F[(ffmpeg süreci)]
-    W --> U[UpdateChecker / UpdateInstaller]
-    U --> S[self_update]
-```
-
-## Çalıştırılabilir Dosyayı Derleme
-
-Tanım dosyası Windows'u hedefler. Deponun kök klasöründen:
-
-```powershell
-py -3.13 -m pip install -r requirements.txt
-py -3.13 -m PyInstaller MediaCompressor.spec --noconfirm --clean
-py -3.13 pack_dist.py
-```
-
-PyInstaller komutu `dist\MediaCompressor.exe` üretir. `pack_dist.py` isteğe bağlıdır: çalıştırılabilir dosyayı, uygulama içi güncelleyicinin açtığı paket düzeniyle `dist\MediaCompressor.zip` içine koyar. Sürümü `src/core/app_info.py` ve `version_info.txt` içinde birlikte değiştirin; bir test ikisinin eşit olduğunu denetler.
-
-## Testler
-
-```powershell
-$env:QT_QPA_PLATFORM = "offscreen"
-py -3.13 -X utf8 -m unittest discover -s tests
-```
-
-Testler gerçek ayarlarınıza dokunmaz: `tests/_support.py` profil klasörlerini geçici bir dizine yönlendirir. Birkaç test, kuruluysa gerçek bir FFmpeg kullanır, değilse atlanır. Yalnızca Windows'ta çalışan bir test, mesaj kutusu yerleşimini denetlemek için ekranın çok dışında gerçek pencereler açar; atlamak için `MB_SKIP_REAL=1` verin. `tests/test_cli_exe.py`, `MC_CLI_EXE` derlenmiş bir exe'yi gösterdiğinde onu uçtan uca dener, yoksa atlanır.
-
-## Platform Desteği
-
-Windows birincil ve düzenli kullanılan tek platformdur. macOS ve Linux kod yolları (VideoToolbox ve VAAPI kodlayıcıları, LaunchAgent ve XDG ile açılışta başlatma, yerel bildirimler, FFmpeg arama) birim testleriyle kapsanır ama o sistemlerde hiç çalıştırılmamıştır; deneysel sayın.
+| Klasör | İçinde ne var |
+|---|---|
+| `crates/mc-core` | Ayarlar, hazır ayarlar, boyut sınırları, kalan süre, dosya adları |
+| `crates/mc-image` | Fotoğraf okuma, puanlama ve yazma, üst veri |
+| `crates/mc-video` | ffmpeg: inceleme, kodlayıcı seçenekleri, örnek parçalar ve puanları, HDR, GIF, sesler |
+| `crates/mc-engine` | Liste ve çalışma |
+| `src-tauri` | Uygulama: pencere, tepsi, bildirimler, Gezgin menüsü, güncellemeler, komut satırı |
+| `src` | Arayüz (Svelte 5) |
 
 ## Lisans
 
-Kaynak kod [MIT Lisansı](LICENSE) ile yayımlanmıştır.
-
-Arayüz, GPL-3.0 ya da ticari lisansla sunulan PyQt6'yı kullanır. Buradaki kaynak kod MIT'tir; PyQt6 içeren ikililer dağıtırken bu ikililer için PyQt6'nın lisans koşulları geçerlidir. Pillow, piexif, pillow-heif, pillow-avif-plugin, imagecodecs ve NumPy kendi lisanslarını korur. FFmpeg ayrı bir programdır, kendi lisansı vardır ve pakete dahil değildir.
+[MIT](LICENSE)
