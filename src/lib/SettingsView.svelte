@@ -100,12 +100,12 @@
   <nav class="side" aria-label={tr("settings")}>
     {#each SECTIONS as sec (sec)}
       <button class={{ on: store.section === sec }} aria-current={store.section === sec ? "page" : undefined} onclick={() => (store.section = sec)}>
-        <Icon name={SECTION[sec].icon} size={16} />
+        <Icon name={SECTION[sec].icon} size={16} hued />
         <span>{tr(SECTION[sec].key)}</span>
       </button>
     {/each}
     <span class="grow"></span>
-    <p class="ver">MediaCompressor {app.version}</p>
+    <p class="ver">MediaSlim {app.version}</p>
   </nav>
 
   <div class="pages">

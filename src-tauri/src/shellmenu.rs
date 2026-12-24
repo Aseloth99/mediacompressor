@@ -1,5 +1,5 @@
 //! Explorer (off until the user turns it on in Settings). On the right click of a photo, a film, a sound or a folder:
-//! "Medya Sıkıştırıcı" with "Listeye Ekle", "Hemen Sıkıştır" and one entry for each place files are sent to (WhatsApp,
+//! "MediaSlim" with "Listeye Ekle", "Hemen Sıkıştır" and one entry for each place files are sent to (WhatsApp,
 //! e-mail, Discord). In the Send To menu: the shortcut of 1.x, which hands over every selected item at once.
 //!
 //! Explorer starts one program for every selected file, all at the same moment. Each of them leaves its paths in a small
@@ -24,9 +24,9 @@ pub const NOW: &str = "--now";
 /// With the settings of a preset.
 pub const PRESET: &str = "--preset";
 
-/// Name of our key below `shell`, and the shortcut's names in 1.x (the language may have changed since).
+/// Name of our key below `shell`, and the names the shortcut has or had (before 2.1 it followed the language).
 const VERB: &str = "MediaCompressor";
-const LINKS: [&str; 3] = ["Medya Sıkıştırıcı", "Media Compressor", "MediaCompressor"];
+const LINKS: [&str; 4] = [crate::NAME, "Medya Sıkıştırıcı", "Media Compressor", "MediaCompressor"];
 
 fn classes() -> impl Iterator<Item = String> {
     let files = [IMAGE_EXTS, VIDEO_EXTS, AUDIO_EXTS].into_iter().flatten().map(|e| format!(r"SystemFileAssociations\.{e}"));
@@ -96,7 +96,7 @@ fn write_menu(exe: &Path) -> bool {
     classes().all(|c| {
         let k = key(&c);
         // (more than 15 files: Explorer hides the entry; Send To takes any number)
-        [("MUIVerb", crate::tray::app_name()), ("Icon", icon.as_str()), ("MultiSelectModel", "Document"), ("SubCommands", "")].iter().all(|(n, v)| write(&k, n, v))
+        [("MUIVerb", crate::NAME), ("Icon", icon.as_str()), ("MultiSelectModel", "Document"), ("SubCommands", "")].iter().all(|(n, v)| write(&k, n, v))
             && entries().iter().all(|(name, text, arguments)| {
                 let e = format!(r"{k}\shell\{name}");
                 write(&e, "MUIVerb", text) && write(&e, "MultiSelectModel", "Document") && write(&format!(r"{e}\command"), "", &command(exe, arguments))
@@ -106,7 +106,7 @@ fn write_menu(exe: &Path) -> bool {
 
 fn write_link(exe: &Path) {
     let Some(dir) = send_to() else { return };
-    let link = dir.join(format!("{}.lnk", crate::tray::app_name()));
+    let link = dir.join(format!("{}.lnk", crate::NAME));
     links().iter().filter(|l| **l != link).for_each(|l| drop(std::fs::remove_file(l)));
     if let Err(e) = crate::tektik::make_link(&link, exe, ADD) {
         log::warn!("Send To: {e}");
@@ -155,12 +155,13 @@ pub fn refresh() {
         return;
     }
     let (first, text, arguments) = &entries()[0];
+    let name = read(&key("Directory"), "MUIVerb");
     let e = format!(r"{}\shell\{first}", key("Directory"));
-    if in_menu() && (read(&format!(r"{e}\command"), "") != Some(command(&exe, arguments)) || read(&e, "MUIVerb").as_deref() != Some(text)) {
+    if name.is_some() && (name.as_deref() != Some(crate::NAME) || read(&format!(r"{e}\command"), "") != Some(command(&exe, arguments)) || read(&e, "MUIVerb").as_deref() != Some(text)) {
         write_menu(&exe);
         told();
     }
-    let link = send_to().map(|d| d.join(format!("{}.lnk", crate::tray::app_name())));
+    let link = send_to().map(|d| d.join(format!("{}.lnk", crate::NAME)));
     if links().iter().any(|l| l.is_file()) && !link.is_some_and(|l| crate::tektik::link_is(&l, &exe)) {
         write_link(&exe);
     }

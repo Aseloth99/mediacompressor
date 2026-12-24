@@ -81,7 +81,7 @@
 <svelte:window onpointerdown={(e) => !(e.target as Element).closest?.(".filemenu") && onclose()} onblur={onclose} onresize={onclose} />
 
 {#snippet head(id: "make" | "size" | "level", icon: string, text: string)}
-  <button role="menuitem" aria-expanded={sub === id} onclick={() => flip(id)}><Icon name={icon} size={15} /><span>{text}</span><i class={["chev", { open: sub === id }]}><Icon name="down" size={13} /></i></button>
+  <button role="menuitem" aria-expanded={sub === id} onclick={() => flip(id)}><Icon name={icon} size={15} hued /><span>{text}</span><i class={["chev", { open: sub === id }]}><Icon name="down" size={13} /></i></button>
 {/snippet}
 {#snippet pick(on: boolean, text: string, act: () => void)}
   <button class="sub" role="menuitemradio" aria-checked={on} onclick={act}><span>{text}</span>{#if on}<i class="chev"><Icon name="check" size={13} /></i>{/if}</button>
@@ -90,16 +90,16 @@
 <div bind:this={el} class="ctx filemenu" role="menu" tabindex="-1" aria-label={tr("more")} style:left="{place.left}px" style:top="{place.top}px" bind:offsetWidth={null, (w) => (size.w = w ?? 0)} bind:offsetHeight={null, (h) => (size.h = h ?? 0)} onkeydown={key}>
   {#if files.length > 1}<p class="many">{trf("chosen", { n: files.length })}</p>{/if}
   {#if one && one.kind !== "audio" && one.make !== "audio"}
-    <button role="menuitem" onclick={() => run(() => store.compare(one.id))}><Icon name="compare" size={15} /><span>{tr("compare")}</span></button>
+    <button role="menuitem" onclick={() => run(() => store.compare(one.id))}><Icon name="compare" size={15} hued /><span>{tr("compare")}</span></button>
   {/if}
   {#if one && one.kind !== "image" && one.facts?.seconds && one.ext !== "gif"}
-    <button role="menuitem" disabled={one.status === "working"} onclick={() => run(() => (store.panel = { kind: "trim", id: one.id }))}><Icon name="cut" size={15} /><span>{tr("trim")}</span></button>
+    <button role="menuitem" disabled={one.status === "working"} onclick={() => run(() => (store.panel = { kind: "trim", id: one.id }))}><Icon name="cut" size={15} hued /><span>{tr("trim")}</span></button>
   {/if}
   {#if waiting.length && store.totals.waiting > waiting.length && !store.run}
-    <button role="menuitem" onclick={() => run(() => store.start(waiting.map((i) => i.id)))}><Icon name="play" size={15} /><span>{tr("startThese")}</span></button>
+    <button role="menuitem" onclick={() => run(() => store.start(waiting.map((i) => i.id)))}><Icon name="play" size={15} hued /><span>{tr("startThese")}</span></button>
   {/if}
   {#if ended.length}
-    <button role="menuitem" onclick={() => run(() => store.cmd("again", { ids: ended.map((i) => i.id) }))}><Icon name="refresh" size={15} /><span>{tr("makeAgain")}</span></button>
+    <button role="menuitem" onclick={() => run(() => store.cmd("again", { ids: ended.map((i) => i.id) }))}><Icon name="refresh" size={15} hued /><span>{tr("makeAgain")}</span></button>
   {/if}
 
   {#if photos || films}
@@ -124,26 +124,26 @@
     {/if}
     {#if films}
       {const silent = $derived(common("removeAudio") ?? store.settings?.remove_audio ?? false)}
-      <button role="menuitemcheckbox" aria-checked={silent} onclick={() => change({ removeAudio: !silent })}><Icon name="mute" size={15} /><span>{tr("removeAudio")}</span>{#if silent}<i class="chev"><Icon name="check" size={13} /></i>{/if}</button>
+      <button role="menuitemcheckbox" aria-checked={silent} onclick={() => change({ removeAudio: !silent })}><Icon name="mute" size={15} hued /><span>{tr("removeAudio")}</span>{#if silent}<i class="chev"><Icon name="check" size={13} /></i>{/if}</button>
     {/if}
   {/if}
   {#if changed}
-    <button role="menuitem" onclick={() => change({ videoEdge: "unset", imageEdge: "unset", fps: "unset", removeAudio: "unset", trim: "unset", make: "unset", imageFormat: "unset", level: "unset" })}><Icon name="undo" size={15} /><span>{tr("noExceptions")}</span></button>
+    <button role="menuitem" onclick={() => change({ videoEdge: "unset", imageEdge: "unset", fps: "unset", removeAudio: "unset", trim: "unset", make: "unset", imageFormat: "unset", level: "unset" })}><Icon name="undo" size={15} hued /><span>{tr("noExceptions")}</span></button>
   {/if}
 
   <hr />
   {#if results.length}
     {#if one}
-      <button role="menuitem" onclick={() => run(() => store.cmd("open_item", { id: one.id, result: true }))}><Icon name="external" size={15} /><span>{tr("openResult")}</span></button>
-      <button role="menuitem" onclick={() => run(() => store.cmd("show_item", { id: one.id, result: true }))}><Icon name="folder" size={15} /><span>{tr("showResult")}</span></button>
+      <button role="menuitem" onclick={() => run(() => store.cmd("open_item", { id: one.id, result: true }))}><Icon name="external" size={15} hued /><span>{tr("openResult")}</span></button>
+      <button role="menuitem" onclick={() => run(() => store.cmd("show_item", { id: one.id, result: true }))}><Icon name="folder" size={15} hued /><span>{tr("showResult")}</span></button>
     {/if}
-    <button role="menuitem" onclick={() => run(() => store.copyResults(results.map((i) => i.id)))}><Icon name="copy" size={15} /><span>{tr(results.length > 1 ? "copyResults" : "copyResult")}</span></button>
+    <button role="menuitem" onclick={() => run(() => store.copyResults(results.map((i) => i.id)))}><Icon name="copy" size={15} hued /><span>{tr(results.length > 1 ? "copyResults" : "copyResult")}</span></button>
   {/if}
   {#if one}
-    <button role="menuitem" onclick={() => run(() => store.cmd("open_item", { id: one.id, result: false }))}><Icon name="eye" size={15} /><span>{tr("openOriginal")}</span></button>
-    {#if !results.length}<button role="menuitem" onclick={() => run(() => store.cmd("show_item", { id: one.id, result: false }))}><Icon name="folder" size={15} /><span>{tr("showOriginal")}</span></button>{/if}
+    <button role="menuitem" onclick={() => run(() => store.cmd("open_item", { id: one.id, result: false }))}><Icon name="eye" size={15} hued /><span>{tr("openOriginal")}</span></button>
+    {#if !results.length}<button role="menuitem" onclick={() => run(() => store.cmd("show_item", { id: one.id, result: false }))}><Icon name="folder" size={15} hued /><span>{tr("showOriginal")}</span></button>{/if}
   {/if}
-  <button role="menuitem" class="danger" onclick={() => run(() => store.remove(ids))}><Icon name="x" size={15} /><span>{tr("removeItem")}</span></button>
+  <button role="menuitem" class="danger" onclick={() => run(() => store.remove(ids))}><Icon name="x" size={15} hued /><span>{tr("removeItem")}</span></button>
 </div>
 
 <style>

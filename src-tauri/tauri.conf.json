@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MediaCompressor",
-  "version": "2.0.1",
+  "productName": "MediaSlim",
+  "version": "2.1.0",
   "identifier": "com.mediacompressor.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Medya Sıkıştırıcı",
+        "title": "MediaSlim",
         "width": 1200,
         "height": 790,
         "minWidth": 900,
@@ -30,7 +30,7 @@
       {
         "label": "traymenu",
         "create": false,
-        "title": "MediaCompressor menu",
+        "title": "MediaSlim menu",
         "url": "menu",
         "width": 252,
         "height": 300,
@@ -48,7 +48,7 @@
       {
         "label": "toast",
         "create": false,
-        "title": "Medya Sıkıştırıcı",
+        "title": "MediaSlim",
         "url": "toast",
         "width": 384,
         "height": 120,
@@ -72,7 +72,7 @@
   "bundle": {
     "active": false,
     "publisher": "macik.com.tr",
-    "copyright": "© 2026 MediaCompressor",
+    "copyright": "© 2026 MediaSlim",
     "shortDescription": "Photos, videos and sounds as small as they can be without looking worse",
     "icon": [
       "icons/32x32.png",

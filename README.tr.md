@@ -1,6 +1,6 @@
 <div align="center">
 
-# Medya Sıkıştırıcı
+# MediaSlim
 
 **Fotoğraf, video ve sesler, kötü görünmeden olabildiğince küçük. Kendi bilgisayarınızda, hesapsız, sınırsız.**
 
@@ -20,7 +20,7 @@
 
 </div>
 
-Medya Sıkıştırıcı bir Windows masaüstü uygulamasıdır. Pencereye dosya ya da klasör bırakın; her satır, dosyanın ne kadar
+MediaSlim (2.0 sürümüne kadar adı Medya Sıkıştırıcı'ydı; dosyanın adı hâlâ `MediaCompressor.exe`) bir Windows masaüstü uygulamasıdır. Pencereye dosya ya da klasör bırakın; her satır, dosyanın ne kadar
 küçüleceğini hemen söyler. **Başlat** deyin, bitsin. Asıl dosyalara dokunulmaz.
 
 2. sürüm Rust ile baştan yazıldı (Tauri 2 ve Svelte 5 arayüzü). 1. sürümün ayarları olduğu gibi kalır.
@@ -158,7 +158,7 @@ Nerede ne durur:
 
 ## Güncellemeler ve duyurular
 
-Medya Sıkıştırıcı günde bir kez `https://macik.com.tr/api/updates/check` adresine yeni sürüm olup olmadığını sorar (Ayarlar →
+MediaSlim günde bir kez `https://macik.com.tr/api/updates/check` adresine yeni sürüm olup olmadığını sorar (Ayarlar →
 Güncellemeler'den kapatabilir ya da **Güncellemeleri Denetle** ile kendiniz sorabilirsiniz). İstekte uygulamanın adı ve
 sürümü bulunur, başka bir şey değil.
 

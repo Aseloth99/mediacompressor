@@ -1,4 +1,4 @@
-//! Media Compressor 2.0: the window, the tray, the notices and the update around the engine (mc-engine). The UI (Svelte,
+//! MediaSlim (MediaCompressor): the window, the tray, the notices and the update around the engine (mc-engine). The UI (Svelte,
 //! `src/`) talks to the app through the commands below and in commands.rs (contract: `src/lib/api.ts`).
 //!
 //! Compatible with 1.x: the same settings file, the same autostart value, the same downloaded ffmpeg, the same update
@@ -26,6 +26,9 @@ use tauri::{AppHandle, Emitter, Manager};
 pub use appstate::AppState;
 
 /// tauri.conf.json's identifier (the single instance, the web view's data folder, the autostart value's name).
+/// What people call it since 2.1 (before: "Medya Sıkıştırıcı"). Its exe, folders and place on the update server are still
+/// MediaCompressor's, so that settings, updates and shortcuts go on.
+pub const NAME: &str = "MediaSlim";
 pub const IDENTIFIER: &str = "com.mediacompressor.app";
 
 // The parts all the apps share: crates/app-kit, and what needs Tauri in crates/app-shell. The names are used as if they
@@ -40,6 +43,7 @@ pub(crate) use app_shell::window::{
 
 app_kit::app! {
     name: "MediaCompressor",
+    title: NAME,
     version: env!("CARGO_PKG_VERSION"),
     identifier: IDENTIFIER,
     shortcut_id: "MediaCompressor.App",

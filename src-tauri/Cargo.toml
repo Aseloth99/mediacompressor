@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Media Compressor: photos, videos and sounds as small as they can be without looking worse"
+description = "MediaSlim: photos, videos and sounds as small as they can be without looking worse"
 
 [lib]
 name = "mediacompressor_lib"

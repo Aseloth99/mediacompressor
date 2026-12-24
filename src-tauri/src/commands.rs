@@ -86,7 +86,7 @@ pub fn set_autostart(state: S, enabled: bool) -> Answer<bool> {
     Ok(on)
 }
 
-/// "Medya Sıkıştırıcı" on Explorer's right click and in its Send To menu.
+/// "MediaSlim" on Explorer's right click and in its Send To menu.
 #[tauri::command(async)]
 pub fn set_shell_menu(state: S, enabled: bool) -> Answer<bool> {
     let on = crate::shellmenu::set(enabled)?;

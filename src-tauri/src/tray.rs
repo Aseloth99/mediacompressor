@@ -67,15 +67,11 @@ fn rows(ms: &MenuState) -> Vec<Row> {
     rows
 }
 
-pub fn app_name() -> &'static str {
-    crate::lang::t("Medya Sıkıştırıcı", "Media Compressor")
-}
-
 /// The tooltip: the name, and what is on its way.
 pub fn tooltip(active: Option<u32>) -> String {
     match active {
-        None => app_name().into(),
-        Some(p) => tf!("Medya Sıkıştırıcı — %{} tamamlandı", "Media Compressor — {}% done", p),
+        None => crate::NAME.into(),
+        Some(p) => tf!("MediaSlim — %{} tamamlandı", "MediaSlim — {}% done", p),
     }
 }
 
@@ -140,6 +136,6 @@ mod tests {
             let i = tauri::image::Image::from_bytes(png).expect("decodes");
             assert_eq!((i.width(), i.height()), (*size as u32, *size as u32));
         }
-        assert!(tooltip(None) == app_name() && tooltip(Some(42)).contains("42"));
+        assert!(tooltip(None) == crate::NAME && tooltip(Some(42)).contains("42"));
     }
 }

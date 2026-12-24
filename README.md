@@ -1,6 +1,6 @@
 <div align="center">
 
-# Media Compressor
+# MediaSlim
 
 **Photos, videos and sounds as small as they can be without looking worse. On your own computer, no account, no limit.**
 
@@ -20,7 +20,7 @@ English | [Türkçe](README.tr.md)
 
 </div>
 
-Media Compressor is a Windows desktop app. Drop files or whole folders on it and every row says at once how small the file
+MediaSlim (called Media Compressor until version 2.0; the file is still named `MediaCompressor.exe`) is a Windows desktop app. Drop files or whole folders on it and every row says at once how small the file
 will become; press **Start** and it is done. The originals stay as they are.
 
 Version 2 is a rewrite in Rust (Tauri 2 with a Svelte 5 interface). It keeps the settings of version 1.
@@ -123,7 +123,7 @@ Each [GitHub release](https://github.com/Aseloth99/mediacompressor/releases/late
 repository's source at that version's tag. It takes its updates from the same channel as the official build.
 
 **Unattended install:** the same exe saved as `MediaCompressor-Katılımsız.exe` (any file name containing "Katılımsız" or
-"Katilimsiz" works) installs Media Compressor for the current user when opened, without questions or administrator rights:
+"Katilimsiz" works) installs MediaSlim for the current user when opened, without questions or administrator rights:
 it goes to `%LOCALAPPDATA%\Programs\MediaCompressor`, gets Start menu and desktop shortcuts and an entry in Settings > Apps,
 where it can be removed (or `MediaCompressor.exe --kaldir`, with `--sessiz` for a silent removal). Under any other name the
 exe runs as a portable app.
@@ -158,7 +158,7 @@ Where things are stored:
 
 ## Updates and announcements
 
-Media Compressor asks `https://macik.com.tr/api/updates/check` once a day whether a newer version exists (turn it off in
+MediaSlim asks `https://macik.com.tr/api/updates/check` once a day whether a newer version exists (turn it off in
 Settings → Updates, or press **Check for Updates** there). The request carries the app's name and its version, nothing else.
 
 - The download address must use `https` and belong to `macik.com.tr`; the file must be a Windows program for this CPU and
