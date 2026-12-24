@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The desktop notice (src-tauri/src/toast.rs): a card at the bottom right while the window is not on screen: what a
+   * The desktop notice (app-shell's toast.rs): a card at the bottom right while the window is not on screen: what a
    * run saved, an update. It never takes the focus, goes by itself after its time, but not while the pointer is on it.
    * The window follows the card's height (`notice_size`).
    */

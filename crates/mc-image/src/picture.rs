@@ -192,14 +192,6 @@ impl Picture {
         }
     }
 
-    pub fn to_rgba(&self) -> std::borrow::Cow<'_, [u8]> {
-        match self.channels {
-            4 => self.px.as_slice().into(),
-            3 => self.px.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect::<Vec<_>>().into(),
-            _ => self.px.iter().flat_map(|v| [*v, *v, *v, 255]).collect::<Vec<_>>().into(),
-        }
-    }
-
     /// On white, without transparency.
     pub fn flattened(self) -> Picture {
         if self.channels != 4 {

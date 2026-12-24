@@ -72,7 +72,7 @@ pub fn args(i: &Info, v: &Video, s: &Settings, wish: Wish, make: Make, trim: Opt
 }
 
 /// Writes `part`; None = a GIF that did not get smaller.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn make(t: &Tools, control: &Control, i: &Info, s: &Settings, mut wish: Wish, make: Make, trim: Option<Trim>, src: &Path, part: &Path, tell: &mut dyn FnMut(Progress)) -> Result<Option<(u64, Option<(u32, u32)>)>, Error> {
     let v = i.video.as_ref().ok_or_else(|| Error::Failed("no picture".into()))?;
     let seconds = trim.map_or(i.seconds, |t| t.length()).min(LONGEST);

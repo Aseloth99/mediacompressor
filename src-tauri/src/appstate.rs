@@ -16,8 +16,8 @@ use mc_video::{Control, Family};
 use serde_json::{Map, Value, json};
 
 use crate::media::Media;
-use crate::updatestate::UpdateState;
-use crate::{toast, tray, watch};
+use app_shell::update::Updates;
+use crate::{tray, watch};
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -82,15 +82,10 @@ pub struct AppState {
     /// Bumped by window shows, so the state goes out right away.
     pub kick: AtomicU64,
     pub quitting: AtomicBool,
-    pub tray_hint_shown: AtomicBool,
-    pub update: UpdateState,
-    pub declined_file: PathBuf,
-    /// Started by an update (`--updated <old version>`): the version it came from, "" otherwise.
-    pub updated_from: String,
+    pub update: Updates,
     /// `%APPDATA%\MediaCompressor`: the settings, the log, the update check's time stamp.
     pub dir: PathBuf,
-    pub menu: tray::MenuShared,
-    pub toasts: toast::Toasts,
+    pub toasts: app_shell::toast::Toasts,
 }
 
 /// The settings the window may change, by their names in config.json.
@@ -176,7 +171,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 impl AppState {
-    pub fn load(update: UpdateState, declined_file: PathBuf, updated_from: String) -> AppState {
+    pub fn load(update: Updates) -> AppState {
         let file = config::config_dir().join("config.json");
         let first_run = !file.exists();
         let config = Config::open();
@@ -198,13 +193,9 @@ impl AppState {
             rev: AtomicU64::new(1),
             kick: AtomicU64::new(0),
             quitting: AtomicBool::new(false),
-            tray_hint_shown: AtomicBool::new(false),
             update,
-            declined_file,
-            updated_from,
             dir: config::config_dir(),
-            menu: tray::MenuShared::new(),
-            toasts: toast::Toasts::new(),
+            toasts: app_shell::toast::Toasts::new(),
         }
     }
 

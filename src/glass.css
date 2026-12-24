@@ -221,6 +221,13 @@
     0 1px 3px rgba(0, 0, 0, 0.35),
     0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
 }
+/* a picked card: tinted with the accent */
+:root[data-style="glass"] .card.picked {
+  box-shadow:
+    var(--g-edge),
+    var(--g-drop),
+    inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
 /* the warning banner (keyboard not listened to, settings file): amber glass */
 :root[data-style="glass"] .banner {
   background: color-mix(in srgb, var(--warn) 18%, transparent);

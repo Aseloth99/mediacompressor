@@ -165,10 +165,8 @@ impl Config {
                 }
             }
         }
-        for (k, fix) in [("file_type", crate::kinds::Filter::parse as fn(&str) -> _)] {
-            let v = self.text(k);
-            self.values.insert(k.into(), serde_json::to_value(fix(&v)).unwrap_or_default());
-        }
+        let filter = crate::kinds::Filter::parse(&self.text("file_type"));
+        self.values.insert("file_type".into(), serde_json::to_value(filter).unwrap_or_default());
         let t = target::normalize(&self.text("target_size"));
         self.values.insert("target_size".into(), t.into());
     }

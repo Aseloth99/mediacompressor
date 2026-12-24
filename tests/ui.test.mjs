@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
-import { lib, read } from "./load.mjs";
+import { lib, read, sentEvents, shared } from "./load.mjs";
 
 const { dict, isKey, fill, t } = await lib("i18n");
 const { notice } = await lib("notice");
@@ -34,7 +34,7 @@ test("the page offers exactly the commands lib.rs registers", () => {
 
 test("the arguments the page passes are the ones the commands take", () => {
   // cli.rs has commands of its own with the same names
-  const rust = app.filter(([f]) => /\/(commands|lib|tray)\.rs$/.test(f)).map(([, s]) => s).join("\n");
+  const rust = [...app.filter(([f]) => /\/(commands|lib|tray)\.rs$/.test(f)).map(([, s]) => s), shared("app-shell/src/tray.rs"), shared("app-shell/src/window.rs"), shared("app-shell/src/update.rs")].join("\n");
   const camel = (s) => s.replace(/_(\w)/g, (_, c) => c.toUpperCase());
   const calls = [];
   for (const file of [...dir("src/lib").filter((f) => !f.endsWith("mock.ts")), ...PAGES]) {
@@ -52,7 +52,7 @@ test("the arguments the page passes are the ones the commands take", () => {
   }
   assert.ok(calls.length > 25, `found ${calls.length}`);
   for (const [file, cmd, args] of calls) {
-    const sig = rust.match(new RegExp(`#\\[tauri::command[^\\]]*\\]\\s*(?:pub )?(?:async )?fn ${cmd}\\(([^)]*)\\)`));
+    const sig = rust.match(new RegExp(`#\\[tauri::command[^\\]]*\\]\\s*(?:pub )?(?:async )?fn ${cmd}(?:<[^(]*>)?\\(([^)]*)\\)`));
     assert.ok(sig, `${cmd} exists`);
     const takes = [...sig[1].matchAll(/(\w+): /g)].map((m) => camel(m[1])).filter((n) => !["app", "state", "window"].includes(n));
     assert.deepEqual([...args].sort(), takes.sort(), `${file}: ${cmd}`);
@@ -60,8 +60,8 @@ test("the arguments the page passes are the ones the commands take", () => {
 });
 
 test("the events the page listens to are the ones Rust sends", () => {
-  const all = app.map(([, s]) => s).join("\n");
-  for (const name of Object.keys(backend).filter((k) => k.endsWith("_EVENT"))) assert.ok(all.includes(`"${backend[name]}"`), `${name} = ${backend[name]} is sent by Rust`);
+  const sent = sentEvents("mc");
+  for (const name of Object.keys(backend).filter((k) => k.endsWith("_EVENT"))) assert.ok(sent.has(backend[name]), `${name} = ${backend[name]} is sent by Rust`);
 });
 
 /** Field names of a TypeScript interface. */
@@ -71,14 +71,14 @@ function tsFields(name) {
   return [...m[1].matchAll(/^ {2}(\w+)\??:/gm)].map((x) => x[1]).sort();
 }
 function rustFields(rel, name) {
-  const m = read(rel).match(new RegExp(`pub struct ${name}(?:<[^>]*>)? \\{([\\s\\S]*?)\\n\\}`));
+  const m = (rel.startsWith("app-shell/") ? shared : read)(rel).match(new RegExp(`pub struct ${name}(?:<[^>]*>)? \\{([\\s\\S]*?)\\n\\}`));
   assert.ok(m, `${rel}: struct ${name}`);
   return [...m[1].replace(/\/\/.*$/gm, "").matchAll(/pub (\w+):/g)].map((x) => x[1].replace(/_(\w)/g, (_, c) => c.toUpperCase())).sort();
 }
 
 test("the list, the run and the settings have the same fields on both sides", () => {
   const e = "crates/mc-engine/src/";
-  for (const [ts, rel, name] of [["Item", `${e}item.rs`, "View"], ["Facts", `${e}item.rs`, "Facts"], ["Outcome", `${e}item.rs`, "Outcome"], ["Summary", `${e}lib.rs`, "Summary"], ["RunView", `${e}lib.rs`, "RunView"], ["Totals", `${e}lib.rs`, "Totals"], ["Changes", `${e}lib.rs`, "Changes"], ["Trim", "crates/mc-core/src/job.rs", "Trim"], ["Overrides", "crates/mc-core/src/job.rs", "Overrides"], ["Toast", "src-tauri/src/toast.rs", "Toast"]]) {
+  for (const [ts, rel, name] of [["Item", `${e}item.rs`, "View"], ["Facts", `${e}item.rs`, "Facts"], ["Outcome", `${e}item.rs`, "Outcome"], ["Summary", `${e}lib.rs`, "Summary"], ["RunView", `${e}lib.rs`, "RunView"], ["Totals", `${e}lib.rs`, "Totals"], ["Changes", `${e}lib.rs`, "Changes"], ["Trim", "crates/mc-core/src/job.rs", "Trim"], ["Overrides", "crates/mc-core/src/job.rs", "Overrides"], ["Toast", "app-shell/src/toast.rs", "Toast"]]) {
     assert.deepEqual(tsFields(ts), rustFields(rel, name), ts);
   }
   const state = read("src-tauri/src/appstate.rs");

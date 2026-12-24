@@ -111,6 +111,7 @@ pub fn estimate(i: &Info, src_ext: &str, s: &Settings, trim: Option<Trim>) -> Re
 }
 
 /// Writes `part`; None = the file stays as it is.
+#[allow(clippy::too_many_arguments)]
 pub fn compress(t: &Tools, control: &Control, i: &Info, s: &Settings, trim: Option<Trim>, src: &Path, part: &Path, tell: &mut dyn FnMut(Progress)) -> Result<Option<u64>, Error> {
     let (from, to) = (kinds::ext(src), kinds::ext(part));
     let p = plan(i, &from, &to, s, trim)?;

@@ -3,7 +3,7 @@ members = ["crates/mc-core", "crates/mc-image", "crates/mc-video", "crates/mc-en
 resolver = "3"
 
 [workspace.package]
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"

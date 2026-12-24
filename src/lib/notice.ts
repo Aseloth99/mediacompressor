@@ -1,5 +1,5 @@
 import { fill, isKey, t, type Lang } from "./i18n";
-import { duration, percentSaved, pctText, size } from "./format";
+import { percentSaved, pctText, size } from "./format";
 
 /**
  * A notice's text in `lang`. What a run did comes as "done\u0001saved\u0001failed\u0001before" (commands.rs `ended`);
@@ -14,6 +14,3 @@ export function notice(lang: Lang, key: string, arg = ""): string {
   const saves = saved > 0 ? fill(t(lang, "noticeSaved"), { size: size(saved, lang), pct: pctText(percentSaved(before, before - saved), lang) }) : t(lang, "noticeNothing");
   return fill(t(lang, key), { n: done, failed, saves });
 }
-
-/** How long something took, for a sentence. */
-export const tookText = (seconds: number, lang: Lang): string => duration(seconds, lang);

@@ -36,7 +36,7 @@ fn said(t: Trouble) -> String {
 
 #[tauri::command(async)]
 pub fn get_state(state: S) -> Value {
-    state.view(crate::autostart_on())
+    state.view(autostart::is_enabled())
 }
 
 /// What is new in the queue since `since` (0 = everything).
@@ -52,14 +52,14 @@ pub fn set_settings(app: AppHandle, state: S, values: Map<String, Value>) -> Ans
     if state.text("language") != before {
         std::thread::spawn(crate::shellmenu::refresh);
     }
-    crate::tray::update(&app);
+    app_shell::tray::update(&app);
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn reset_settings(app: AppHandle, state: S) -> Answer {
     state.reset()?;
-    crate::tray::update(&app);
+    app_shell::tray::update(&app);
     Ok(())
 }
 
@@ -80,7 +80,7 @@ pub fn delete_preset(state: S, id: String) -> Answer {
 
 #[tauri::command(async)]
 pub fn set_autostart(state: S, enabled: bool) -> Answer<bool> {
-    let on = autostart::RegistryAutostart { identifier: crate::IDENTIFIER.into() }.set_enabled(enabled, true)?;
+    let on = autostart::set_enabled(enabled, true)?;
     state.set_raw("start_with_windows", on.into());
     state.bump();
     Ok(on)
@@ -225,7 +225,7 @@ pub fn begin(app: &AppHandle, state: &Arc<AppState>, plan: Plan) -> usize {
         return 0;
     }
     *lock(&state.awake) = Some(mc_engine::power::Awake::new());
-    crate::tray::update(app);
+    app_shell::tray::update(app);
     n
 }
 
@@ -253,7 +253,7 @@ pub fn pause(app: AppHandle, state: S, on: bool) -> Answer {
     state.engine().ok_or(NOT_READY)?.pause(on);
     // while it stands still the computer may sleep
     *lock(&state.awake) = (!on).then(mc_engine::power::Awake::new);
-    crate::tray::update(&app);
+    app_shell::tray::update(&app);
     Ok(())
 }
 
@@ -286,7 +286,7 @@ pub fn cancel_shutdown() -> bool {
 /// A run is over (from the engine's thread).
 pub fn ended(app: &AppHandle, state: &Arc<AppState>, s: Summary) {
     state.remember(&s);
-    crate::tray::update(app);
+    app_shell::tray::update(app);
     // what Explorer asked for in the meantime
     if !s.ended && next_from_explorer(app, state) {
         return;
@@ -621,7 +621,7 @@ pub fn ffmpeg_cancel(state: S) {
     }
 }
 
-// ------------------------------------------------------------------ the desktop notice (toast.rs)
+// ------------------------------------------------------------------ the desktop notice (app_shell::toast)
 
 #[tauri::command]
 pub fn notice_state(app: AppHandle, state: S) -> Value {
@@ -630,14 +630,14 @@ pub fn notice_state(app: AppHandle, state: S) -> Value {
 
 #[tauri::command]
 pub fn notice_size(app: AppHandle, window: WebviewWindow, height: u32) {
-    if window.label() == crate::toast::TOAST_LABEL {
-        crate::toast::set_height(&app, height);
+    if window.label() == app_shell::toast::TOAST_LABEL {
+        app_shell::toast::set_height(&app, height);
     }
 }
 
 #[tauri::command]
 pub fn notice_hide(app: AppHandle, state: S, window: WebviewWindow) {
-    if window.label() == crate::toast::TOAST_LABEL {
+    if window.label() == app_shell::toast::TOAST_LABEL {
         state.toasts.clear();
         crate::notice_follows(&app, &state);
     }
@@ -646,7 +646,7 @@ pub fn notice_hide(app: AppHandle, state: S, window: WebviewWindow) {
 /// The notice's button: "update" opens the update, "folder" the results, "show" the window.
 #[tauri::command]
 pub fn notice_action(app: AppHandle, state: S, window: WebviewWindow, action: String) {
-    if window.label() != crate::toast::TOAST_LABEL {
+    if window.label() != app_shell::toast::TOAST_LABEL {
         return;
     }
     let path = state.toasts.current().map(|t| t.path).unwrap_or_default();

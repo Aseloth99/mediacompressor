@@ -1,6 +1,7 @@
 //! "Akıllı Kalite" for videos: a few short pieces are encoded and looked at (SSIMULACRA2), and the number that is just
 //! good enough for THIS video is taken. A quiet interview needs a third of what a waterfall needs.
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use fast_ssim2::{PixelFormat, PixelView, Ssimulacra2Reference};
@@ -61,6 +62,11 @@ pub fn pieces(seconds: f64, trim: Option<Trim>) -> Vec<(f64, f64)> {
     (0..n).map(|i| (from + long * (i as f64 + 0.5) / n as f64 - 0.5, 1.0)).collect()
 }
 
+/// How far from the start the second try lies, on libx264's scale: to the side where most films end.
+fn second(level: Level) -> f64 {
+    if level == Level::Max { -3.0 } else { 2.0 }
+}
+
 /// Frames looked at in one piece.
 const FRAMES: usize = 3;
 /// Bigger pictures are looked at through a window of this size.
@@ -75,8 +81,11 @@ pub struct Sampler<'a> {
     seconds: f64,
     pieces: usize,
     fps: f64,
-    frames: Vec<Ssimulacra2Reference>,
+    /// Looked at once, while the first tries are being encoded.
+    frames: OnceLock<Result<Vec<Ssimulacra2Reference>, Fail>>,
     size: (u32, u32),
+    /// Comparing takes every core and much memory: one try after the other.
+    looking: Mutex<()>,
 }
 
 impl Drop for Sampler<'_> {
@@ -102,9 +111,8 @@ impl<'a> Sampler<'a> {
             let (w, h) = v.shown();
             (w / 2 * 2, h / 2 * 2)
         });
-        let mut s = Sampler { tools, control, reference: dir.join("ref.mkv"), dir, seconds: parts.iter().map(|p| p.1).sum(), pieces: parts.len(), fps, frames: vec![], size };
+        let s = Sampler { tools, control, reference: dir.join("ref.mkv"), dir, seconds: parts.iter().map(|p| p.1).sum(), pieces: parts.len(), fps, frames: OnceLock::new(), size, looking: Mutex::new(()) };
         s.cut(r, v, src, &parts)?;
-        s.look_at_reference()?;
         Ok(s)
     }
 
@@ -145,16 +153,20 @@ impl<'a> Sampler<'a> {
         Ok(out.chunks_exact(one).take(self.pieces * FRAMES + 2).map(<[u8]>::to_vec).collect())
     }
 
-    fn look_at_reference(&mut self) -> Result<(), Fail> {
-        let (w, h) = self.window();
-        let frames = self.frames_of(&self.reference)?;
-        self.frames = in_parallel(&frames, |_, px| {
-            PixelView::new(px, w, h, w as usize * 3, PixelFormat::RGB8_SRGB).ok().and_then(|v| Ssimulacra2Reference::new(&v).ok())
-        })
-        .into_iter()
-        .flatten()
-        .collect();
-        if self.frames.is_empty() || self.frames.len() != frames.len() { Err(Fail::Ffmpeg("no frames to look at".into())) } else { Ok(()) }
+    /// The frames of the reference that the tries are compared with.
+    fn originals(&self) -> Result<&[Ssimulacra2Reference], Fail> {
+        let look = || {
+            let (w, h) = self.window();
+            let frames = self.frames_of(&self.reference)?;
+            let seen: Vec<Ssimulacra2Reference> = in_parallel(&frames, |_, px| {
+                PixelView::new(px, w, h, w as usize * 3, PixelFormat::RGB8_SRGB).ok().and_then(|v| Ssimulacra2Reference::new(&v).ok())
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+            if seen.is_empty() || seen.len() != frames.len() { Err(Fail::Ffmpeg("no frames to look at".into())) } else { Ok(seen) }
+        };
+        self.frames.get_or_init(look).as_deref().map_err(Clone::clone)
     }
 
     /// Encodes the pieces with this number.
@@ -163,25 +175,46 @@ impl<'a> Sampler<'a> {
         Ok(Found { number, score, kbps })
     }
 
+    /// Two numbers at once: the pieces are so short that one alone keeps neither the card nor the processor busy. A card
+    /// may have no room for one more film: then one of them is enough.
+    fn pair(&self, r: &Recipe, a: f64, b: f64) -> Result<Vec<Found>, Fail> {
+        let both = std::thread::scope(|s| {
+            let other = (a != b).then(|| s.spawn(|| self.at(r, b)));
+            s.spawn(|| self.originals().is_ok());
+            [Some(self.at(r, a)), other.map(|o| o.join().unwrap_or(Err(Fail::Stopped)))]
+        });
+        let found: Vec<Found> = both.into_iter().flatten().filter_map(Result::ok).collect();
+        if found.is_empty() { Ok(vec![self.at(r, a)?]) } else { Ok(found) }
+    }
+
     /// Encodes the pieces with these arguments: the score and the rate.
     pub fn with(&self, encoding: &[String]) -> Result<(f64, f64), Fail> {
-        let file = self.dir.join("try.mkv");
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let file = self.dir.join(format!("try-{}.mkv", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let mut a = strings(&["-nostdin", "-hide_banner", "-y", "-loglevel", "error", "-i"]);
         a.push(self.reference.to_string_lossy().into_owned());
         a.extend_from_slice(encoding);
         a.extend(["-an".into(), file.to_string_lossy().into_owned()]);
         proc::both(&self.tools.ffmpeg, &a, self.control, LONG)?;
-        let kbps = self.rate_of(&file)?;
+        let (kbps, frames) = std::thread::scope(|s| {
+            let rate = s.spawn(|| self.rate_of(&file));
+            let frames = self.frames_of(&file);
+            (rate.join().unwrap_or(Err(Fail::Stopped)), frames)
+        });
+        let _ = std::fs::remove_file(&file);
+        let (kbps, frames) = (kbps?, frames?);
         let (w, h) = self.window();
-        let frames = self.frames_of(&file)?;
+        let originals = self.originals()?;
+        let one = self.looking.lock().unwrap_or_else(|e| e.into_inner());
         let mut scores: Vec<f64> = in_parallel(&frames, |n, px| {
             let v = PixelView::new(px, w, h, w as usize * 3, PixelFormat::RGB8_SRGB).ok()?;
-            self.frames.get(n)?.compare(&v).ok()
+            originals.get(n)?.compare(&v).ok()
         })
         .into_iter()
         .flatten()
         .filter(|s| s.is_finite())
         .collect();
+        drop(one);
         if scores.is_empty() {
             return Err(Fail::Ffmpeg("no frames to look at".into()));
         }
@@ -219,7 +252,7 @@ impl<'a> Sampler<'a> {
         Ok(per_frame * self.fps * 8.0 / 1000.0)
     }
 
-    /// The number for this level; two or three tries.
+    /// The number for this level: two tries at once, and one or two more when neither hits.
     pub fn find(&self, r: &Recipe, level: Level) -> Result<Found, Fail> {
         let name = if r.amf_b { "h264_amf+b" } else { r.encoder };
         let target = score_of(level);
@@ -235,11 +268,13 @@ impl<'a> Sampler<'a> {
         let close = 1.2;
         let mut tries: Vec<Found> = vec![];
         let mut n = tidy(start(name, level));
-        for _ in 0..4 {
-            let f = self.at(r, n)?;
-            log::debug!("{} {}: score {:.1}, {:.0} kbit/s", r.encoder, n, f.score, f.kbps);
-            tries.push(f);
-            if (f.score - target).abs() <= close {
+        while tries.len() < 5 {
+            let new = if tries.is_empty() { self.pair(r, n, tidy(n + second(level) * top / 51.0))? } else { vec![self.at(r, n)?] };
+            for f in &new {
+                log::debug!("{} {}: score {:.1}, {:.0} kbit/s", r.encoder, f.number, f.score, f.kbps);
+            }
+            tries.extend(new);
+            if tries.iter().any(|f| (f.score - target).abs() <= close) {
                 break;
             }
             // the two tries nearest to the target show the slope here
