@@ -323,6 +323,9 @@
     width: 30% !important;
     animation: run 1.3s ease-in-out infinite;
   }
+  :global(:root[data-calm]) .line.wait i {
+    animation-timing-function: steps(16);
+  }
   @keyframes run {
     from {
       translate: -100% 0;

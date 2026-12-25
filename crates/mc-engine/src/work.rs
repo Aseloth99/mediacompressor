@@ -370,11 +370,13 @@ impl Engine {
         let done = if t.place == Where::InPlace {
             files::replace(part, src, &kinds::ext(to))
         } else {
-            let to = if t.on_exists == OnExists::Rename { names::free_name(to) } else { to.to_path_buf() };
-            files::rename(part, &to).map(|()| to)
+            files::settle(part, to, t.on_exists == OnExists::Rename)
         };
         done.map_err(|e| {
-            let _ = std::fs::remove_file(part);
+            // (with the original in the bin and no place found for the new file, the new file is all there is)
+            if t.place != Where::InPlace || src.exists() {
+                let _ = std::fs::remove_file(part);
+            }
             if e.kind() == io::ErrorKind::Unsupported { Trouble::new("no_bin", "") } else { io_trouble(&e) }
         })
     }

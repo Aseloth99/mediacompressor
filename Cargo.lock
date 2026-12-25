@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "mc-core"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "mc-engine"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "log",
  "mc-core",
@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "mc-image"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "fast-ssim2",
  "fast_image_resize",
@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "mc-video"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "fast-ssim2",
  "log",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "mediacompressor"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "app-kit",
  "app-shell",

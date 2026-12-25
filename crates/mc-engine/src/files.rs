@@ -3,6 +3,7 @@ use std::io;
 use std::os::windows::fs::{FileTimesExt, MetadataExt};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -31,6 +32,16 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     last
+}
+
+/// Results that finish in the same moment look for a free name one after the other: a rename writes over what is there.
+static NAMING: Mutex<()> = Mutex::new(());
+
+/// The finished file gets this name or, with `free`, the next one that nobody has.
+pub fn settle(part: &Path, to: &Path, free: bool) -> io::Result<PathBuf> {
+    let _one = NAMING.lock().unwrap_or_else(PoisonError::into_inner);
+    let to = if free { mc_core::names::free_name(to) } else { to.to_path_buf() };
+    rename(part, &to).map(|()| to)
 }
 
 /// Only a fixed disk surely has a Recycle Bin; on a stick or a share "delete" is for good.
@@ -67,15 +78,35 @@ pub fn recycle(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The new file takes the place of the original, which goes to the Recycle Bin. At no moment is there neither.
+/// The new file takes the place of the original, which goes to the Recycle Bin. At no moment is there neither. After an
+/// error the original is there, or `part` still is: only the caller that sees the original may delete `part`.
 pub fn replace(part: &Path, src: &Path, ext: &str) -> io::Result<PathBuf> {
     let dst = src.with_extension(ext);
-    let same = dst.as_os_str().eq_ignore_ascii_case(src.as_os_str());
-    // "a.heic" becomes "a.jpg", and an "a.jpg" of somebody else is there: it is not touched
-    let dst = if same { src.to_path_buf() } else { mc_core::names::free_name(&dst) };
-    recycle(src)?;
-    rename(part, &dst)?;
-    Ok(dst)
+    if !dst.as_os_str().eq_ignore_ascii_case(src.as_os_str()) {
+        // "a.heic" becomes "a.jpg", and an "a.jpg" of somebody else is there: it is not touched
+        let dst = settle(part, &dst, true)?;
+        return match recycle(src) {
+            Err(e) if src.exists() => {
+                let _ = std::fs::remove_file(&dst);
+                Err(e)
+            }
+            _ => Ok(dst),
+        };
+    }
+    // (an original that somebody removed meanwhile is in nobody's way)
+    if let Err(e) = recycle(src)
+        && src.exists()
+    {
+        return Err(e);
+    }
+    // the original is in the bin now, so the new file has to stay under some name: as a copy if something holds it
+    settle(part, src, false).or_else(|_| settle(part, src, true)).or_else(|_| {
+        let to = mc_core::names::free_name(src);
+        std::fs::copy(part, &to)?;
+        let _ = copy_dates(part, &to);
+        let _ = std::fs::remove_file(part);
+        Ok(to)
+    })
 }
 
 /// A small file of the cloud that is not on this disk yet: opening it downloads it.
@@ -102,6 +133,56 @@ mod tests {
         assert!(has_recycle_bin(&std::env::temp_dir()));
         assert!(!has_recycle_bin(Path::new(r"\\server\share\x.jpg")));
         assert!(!has_recycle_bin(Path::new("x.jpg")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn results_that_finish_together_get_names_of_their_own() {
+        let d = std::env::temp_dir().join(format!("mc-settle-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let parts: Vec<_> = (0..24).map(|i| d.join(format!("{i}.mcpart.jpg"))).collect();
+        parts.iter().enumerate().for_each(|(i, p)| std::fs::write(p, i.to_string()).unwrap());
+        std::thread::scope(|s| parts.iter().for_each(|p| drop(s.spawn(|| settle(p, &d.join("foto.jpg"), true).unwrap()))));
+        let mut found: Vec<usize> = std::fs::read_dir(&d).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap().parse().unwrap()).collect();
+        found.sort_unstable();
+        assert_eq!(found, (0..24).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_original_that_the_bin_does_not_take_stays_alone() {
+        let d = std::env::temp_dir().join(format!("mc-refused-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (src, part) = (d.join("foto.heic"), d.join("foto.mcpart.jpg"));
+        std::fs::write(&src, "eski").unwrap();
+        std::fs::write(&part, "yeni").unwrap();
+        // held without the right to delete it: the bin refuses it
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::File::options().read(true), 1).open(&src).unwrap();
+        assert!(replace(&part, &src, "jpg").is_err());
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "eski");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "no second copy is left");
+        // the original was removed by somebody while the new file was made: the new file is all there is
+        std::fs::remove_file(&src).unwrap();
+        for ext in ["jpg", "heic"] {
+            std::fs::write(&part, "yeni").unwrap();
+            assert_eq!(std::fs::read_to_string(replace(&part, &src, ext).unwrap()).unwrap(), "yeni");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    #[ignore = "leaves small files in this computer's Recycle Bin"]
+    fn a_new_file_that_something_holds_is_never_lost() {
+        let d = std::env::temp_dir().join(format!("mc-held-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (src, part) = (d.join("foto.jpg"), d.join("foto.mcpart.jpg"));
+        std::fs::write(&src, "eski").unwrap();
+        std::fs::write(&part, "yeni").unwrap();
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::File::options().read(true), 1).open(&part).unwrap();
+        let to = replace(&part, &src, "jpg").unwrap();
+        assert_eq!(std::fs::read_to_string(to).unwrap(), "yeni");
+        drop(held);
         let _ = std::fs::remove_dir_all(&d);
     }
 
