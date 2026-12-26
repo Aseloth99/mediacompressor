@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn the_pieces_of_films_do_not_pile_up() {
-        let base = std::env::temp_dir().join(format!("mc-media-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("mc-media-films-{}", std::process::id()));
         let own = base.join("own.mp4");
         let m = Media::new(base.join("preview"));
         std::fs::create_dir_all(&base).unwrap();
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_side_is_found_by_its_address_only() {
-        let dir = std::env::temp_dir().join(format!("mc-media-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mc-media-side-{}", std::process::id()));
         let m = Media::new(dir.clone());
         std::fs::create_dir_all(&dir).unwrap();
         let film = dir.join("a.mp4");

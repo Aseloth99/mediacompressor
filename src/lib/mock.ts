@@ -157,7 +157,7 @@ export function createMock(search: string): Backend {
   const saved = q.get("saved") === "0" ? { bytes: 0, files: 0 } : { bytes: 38.4 * 1024 * MB, files: 2316 };
   const app: AppView = {
     rev: 1,
-    version: "2.0.0",
+    version: q.get("version") ?? "2.0.0",
     lang: (q.get("lang") as "tr" | "en") ?? "tr",
     settings: settings(q),
     profile: q.get("profile") ?? "balanced",
@@ -167,7 +167,7 @@ export function createMock(search: string): Backend {
     output: "C:\\Users\\Deniz\\Desktop\\sıkıştırılmış",
     suffix: "_küçük",
     ffmpeg: scene === "noffmpeg" ? { state: "missing" } : scene === "loading" ? { state: "loading", done: 0.42 } : { state: "found", path: "C:\\Users\\Deniz\\AppData\\Local\\MediaCompressor\\ffmpeg\\ffmpeg.exe" },
-    hardware: { works: ["nvenc", "qsv", "cpu"], auto: "nvenc", cards: [{ name: "NVIDIA GeForce RTX 4070", family: "nvenc" }, { name: "Intel UHD Graphics 770", family: "qsv" }] },
+    hardware: { works: ["nvenc", "qsv", "cpu"], auto: "nvenc", cards: [{ name: "NVIDIA GeForce RTX 3060", family: "nvenc" }, { name: "Intel UHD Graphics 770", family: "qsv" }] },
     after: "nothing",
     watch: { taken: 12, missing: false },
     saved,
