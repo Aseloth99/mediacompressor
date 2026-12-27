@@ -16,9 +16,11 @@
   import { tr } from "#lib/tr.ts";
   import { applyLook } from "#lib/prefs.ts";
   import { calm } from "#lib/calm.ts";
+  import { noBrowserMenu } from "#lib/pagekeys.ts";
 
   onMount(() => {
     calm();
+    noBrowserMenu();
     // Dev only (vite + mock, for screenshots): open a view / tab / dialog straight from the URL.
     if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
       const q = new URLSearchParams(window.location.search);
@@ -62,7 +64,6 @@
   const compared = $derived(store.items.find((i) => i.id === store.compared)?.name ?? "");
 
   function keys(e: KeyboardEvent) {
-    if (e.key === "F5" || (e.ctrlKey && (e.key === "r" || e.key === "R"))) return e.preventDefault(); // the page is not a web page
     if (e.key === "Escape" && !covered) {
       if (store.view !== "main") store.view = "main";
       else if (store.selected.size) store.chooseNone();
@@ -96,13 +97,9 @@
     const picture = items.find((i) => i.kind === "file" && i.type === "image/png")?.getAsFile() ?? null;
     void store.paste(picture);
   }
-  /** The browser's own menu has nothing for this window, except in a text field. */
-  function context(e: MouseEvent) {
-    if (!(e.target as HTMLElement).closest("input, textarea")) e.preventDefault();
-  }
 </script>
 
-<svelte:window onresize={measure} onkeydown={keys} onpaste={paste} oncontextmenu={context} />
+<svelte:window onresize={measure} onkeydown={keys} onpaste={paste} />
 
 <div class={["shell", "main-window", { docked }]}>
   {#if store.view === "main"}
