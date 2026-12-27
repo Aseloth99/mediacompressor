@@ -343,7 +343,7 @@ pub fn run() {
                     // the desktop notice is made only when there is something to say
                     toast::TOAST_LABEL => {}
                     _ => {
-                        window::builder(app.handle(), &cfg)?.build()?;
+                        window::make(app.handle(), &cfg)?;
                     }
                 }
             }
