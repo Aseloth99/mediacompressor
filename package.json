@@ -1,6 +1,6 @@
 {
   "name": "mediacompressor",
-  "version": "2.1.5",
+  "version": "2.1.6",
   "description": "Makes photos, videos and sounds smaller without a visible difference",
   "type": "module",
   "private": true,

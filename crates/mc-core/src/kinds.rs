@@ -1,4 +1,4 @@
-//! What a file is, by its extension.
+//! What a file is, by its extension; the one exception is TypeScript, which carries the endings of two film formats.
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,21 @@ pub fn kind_of_ext(ext: &str) -> Option<Kind> {
 }
 
 pub fn kind_of(path: &Path) -> Option<Kind> {
-    kind_of_ext(&ext(path))
+    let ext = ext(path);
+    kind_of_ext(&ext).filter(|_| !matches!(ext.as_str(), "ts" | "mts") || !is_source_text(path))
+}
+
+/// TypeScript carries two endings of films (`.ts`, `.mts`). Such a film is binary from its first packet on, source text never is.
+/// A file that lies only in the cloud is not fetched for this: its name decides.
+fn is_source_text(path: &Path) -> bool {
+    use std::{io::Read, os::windows::fs::MetadataExt};
+    const CLOUD: u32 = 0x1000 | 0x4_0000 | 0x40_0000; // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
+    if !path.metadata().is_ok_and(|m| m.is_file() && m.file_attributes() & CLOUD == 0) {
+        return false;
+    }
+    let mut head = [0u8; 512];
+    let Ok(n) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else { return false };
+    head[..n].iter().all(|b| *b >= b' ' || matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))
 }
 
 /// Which kinds a job takes ("file_type" in the settings).
@@ -76,6 +90,25 @@ mod tests {
         assert_eq!(kind_of(Path::new("ses.opus")), Some(Kind::Audio));
         assert_eq!(kind_of(Path::new("not.txt")), None);
         assert_eq!(kind_of(Path::new("adsız")), None);
+    }
+
+    #[test]
+    fn typescript_is_not_a_film() {
+        let d = std::env::temp_dir().join(format!("mc-kinds-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |name: &str, what: &[u8]| {
+            std::fs::write(d.join(name), what).unwrap();
+            d.join(name)
+        };
+        // the first packet of a transport stream: sync byte, header, program table, stuffing
+        let packet: Vec<u8> = [0x47, 0x40, 0x00, 0x10, 0x00].into_iter().chain([0xff; 183]).collect();
+        assert_eq!(kind_of(&put("app.ts", "/** Ölçüm */\r\nexport const a = 1;\n".as_bytes())), None);
+        assert_eq!(kind_of(&put("page.MTS", b"export {};\n")), None);
+        assert_eq!(kind_of(&put("empty.ts", b"")), None);
+        assert_eq!(kind_of(&put("rec.ts", &packet)), Some(Kind::Video));
+        assert_eq!(kind_of(&put("cam.m2ts", b"text")), Some(Kind::Video), "only the endings that TypeScript uses are looked into");
+        assert_eq!(kind_of(&d.join("not there.ts")), Some(Kind::Video));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
