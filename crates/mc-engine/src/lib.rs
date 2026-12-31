@@ -175,10 +175,11 @@ pub fn set_calm(on: bool) {
     mc_video::proc::set_priority(if on { mc_video::proc::Priority::Low } else { mc_video::proc::Priority::Normal });
 }
 
-/// This thread takes its place behind the other programs, or beside them.
+/// This thread takes its place behind the other programs (also while the app is moved ahead for a moment because its
+/// window opens), or beside them.
 fn step_back() {
-    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
-    let p = if CALM.load(Ordering::Relaxed) { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL};
+    let p = if CALM.load(Ordering::Relaxed) { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_NORMAL };
     // SAFETY: the pseudo handle of this very thread.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), p) };
 }
